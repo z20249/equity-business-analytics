@@ -1,0 +1,35 @@
+# 虚拟环境
+.venv/
+venv/
+env/
+
+# Python 缓存
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# 密钥与环境变量
+.env
+.env.local
+
+# 数据库文件
+*.db
+*.sqlite
+*.sqlite3
+database/*.db
+
+# 数据（原始与处理后的数据不入库，体积大且可能有许可限制）
+data/raw/
+data/processed/
+data/cache/
+
+# 私有报告
+reports/private/
+
+# 编辑器与系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
