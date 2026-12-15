@@ -18,7 +18,7 @@
 
 原计划是「先用 yfinance 跑通一家海外上市公司，再增加 AkShare 作为 A 股适配器」。实际选择 A 股标的后，节奏调整为：
 
-- **行情数据**：yfinance 可获取 A 股日线（`600519.SS`），但**免费接口存在限流**，需实现重试与本地缓存；
+- **行情数据**：yfinance 可获取 A 股日线（`600519.SS`），但**当前本机配置下被 Yahoo 持续限流**（详见「已知环境问题」），第 1 周大概率需要改用 AkShare；
 - **财务数据**：yfinance 对 A 股财报字段缺失严重、口径不一致，**第 2–3 周需提前引入 AkShare** 取财报，不能等到原计划的「跑通海外公司之后」；
 - 原始数据一律保留快照，记录来源、抓取时间与字段口径，不静默填充缺失值。
 
@@ -66,14 +66,52 @@ streamlit hello
 
 ## 已知环境问题
 
-**SQLAlchemy 2.1.x 无法导入**：其 C 扩展 `_cache_key_cy.pyd` 在本机被 Windows 应用程序控制策略拦截，报错
-`ImportError: DLL load failed while importing _cache_key_cy: 应用程序控制策略已阻止此文件`。
-SQLAlchemy 2.1 已移除 `DISABLE_SQLALCHEMY_CEXT` 开关，无纯 Python 回退路径。
-**解决方案**：锁定 `SQLAlchemy==2.0.59`（该版本无此 C 扩展），已在 `requirements.txt` 中固定。
+> **安全原则**：本机启用了 Windows 应用程序控制策略（AppLocker / WDAC），会拦截部分第三方 `.pyd` 动态库。
+> **不要尝试绕过**——不修改系统策略、不加白名单、不关闭防护。遇到被拦的组件，一律换等效方案或换版本。
 
-**pandas 3.x**：本项目使用 pandas 3.1.2。pandas 3 相对 2.x 有破坏性变更（如 Copy-on-Write 强制生效、字符串 dtype 变化），参考网上 2.x 教程时需注意差异。
+### 被拦截的组件与影响
 
-**yfinance 限流**：Yahoo 接口会返回 `YFRateLimitError: Too Many Requests`。抓数代码必须实现重试与退避，并把原始数据落盘到 `data/raw/`，避免重复请求。
+扫描虚拟环境内 116 个 `.pyd`，其中 12 个被系统策略拦截。实际影响如下：
+
+| 组件 | 影响 | 处理 |
+|---|---|---|
+| `sqlalchemy/sql/_cache_key_cy.pyd`（2.1.x） | **致命**，SQLAlchemy 无法导入 | 锁定 `SQLAlchemy==2.0.59`（该版本无此扩展） |
+| `curl_cffi/_wrapper.pyd` | **重要**，yfinance 退化为普通 requests，Yahoo 频繁限流 | 见下方「yfinance 限流」 |
+| `pyarrow` 的 7 个可选模块（`_acero`/`_csv`/`_flight`/`_gcsfs`/`_parquet_encryption`/`_s3fs`/`_substrait`） | **无影响**，核心与 parquet 读写正常 | 无需处理 |
+| `pandas/_libs/sas.pyd`、`lxml/sax.pyd` | **无影响**，本项目用不到 | 无需处理 |
+
+### SQLAlchemy 版本锁定
+
+SQLAlchemy 2.1.x 的 C 扩展 `_cache_key_cy.pyd` 被拦截，报错：
+
+```text
+ImportError: DLL load failed while importing _cache_key_cy: 应用程序控制策略已阻止此文件
+```
+
+SQLAlchemy 2.1 已移除 `DISABLE_SQLALCHEMY_CEXT` 开关，且无纯 Python 回退路径（同目录的 `_cache_key_cy.py` 是 Cython 源码，不是可用的纯 Python 实现）。
+**解决方案**：锁定 `SQLAlchemy==2.0.59`，该版本不含此扩展，已验证 SQLite 读写正常。
+
+### yfinance 限流
+
+`curl_cffi` 的 C 扩展被拦截后，yfinance 退化为普通 requests，Yahoo 返回：
+
+```text
+YFRateLimitError: Too Many Requests. Rate limited. Try after a while.
+```
+
+连续重试 3 次（间隔 8 秒）仍全部失败。**这不是偶发抖动，是当前配置的稳定状态。**
+
+第 1 周抓行情数据前必须先解决，可选方案（按推荐顺序）：
+
+1. **改用 AkShare 取 A 股行情**——AkShare 的 A 股数据来自国内公开接口，不走 Yahoo，无此问题，且本项目本来就计划在第 2–3 周引入 AkShare；
+2. 等待更长时间后重试 yfinance，同时实现重试退避与本地缓存；
+3. 申请带 API Key 的数据源（如 Tushare），稳定性最好但需注册。
+
+**不要**为了用 yfinance 而去解除 `curl_cffi` 的拦截。
+
+### pandas 3.x
+
+本项目使用 pandas 3.1.2。pandas 3 相对 2.x 有破坏性变更（如 Copy-on-Write 强制生效、字符串 dtype 变化），参考网上 2.x 教程时需注意差异。
 
 ## 目录结构
 
