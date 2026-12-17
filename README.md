@@ -4,12 +4,14 @@
 
 > **项目性质**：这是数据分析和经营研究项目，用于 MBA 学习和求职作品集。
 > **不是**专业量化交易系统。第一版不连接真实证券账户、不接实盘接口、不做高频交易、不承诺任何策略收益。回测仅用于学习。
+>
+> **维护约定（新任务前必读）**：每次开始新任务前，先完整阅读本文件 [任务记录](#任务记录) 一节与 [docs/data_dictionary.md](docs/data_dictionary.md)，沿用已确认的口径、决策与限制；任务完成后按「任务记录」里的模板追加一条记录并提交 Git。
 
 ## 研究标的
 
 | 角色 | 公司 | 代码 |
 |---|---|---|
-| 研究公司 | 贵州茅台 | 600519.SS |
+| 研究公司 | 贵州茅台 | 600519.SH（yfinance 写法 600519.SS） |
 | 同行公司 | 五粮液 | 000858.SZ |
 
 选择 A 股标的意味着数据方案与原计划不同，详见下方「数据源决策」。
@@ -159,24 +161,85 @@ equity-business-analytics/
 └─ .venv/                      # 不提交
 ```
 
-## 第 1 周：获取行情数据
+## 任务记录
+
+> **用途**：可长期保存和复用的工作记录。每次开始新任务前先完整阅读本节，沿用已确认的口径与有效经验，避免重复踩坑；每完成一项任务，在末尾**追加**一条新记录，不覆盖旧记录。
+>
+> **追加模板**：任务与目标 → 完成步骤 → 关键决策（结论 + 理由）→ 遇到的问题与处理（现象/定位/处理/教训）→ 验收结果 → 下次注意。
+>
+> 口径细节以 [docs/data_dictionary.md](docs/data_dictionary.md) 为准；环境限制见「已知环境问题」。本节与其它章节冲突时，以更新更晚的一方为准并立即修正另一方。
+
+### 2026-12-17｜第 1 周：获取行情数据（已完成，提交 `5a645b4`）
+
+**目标**：为贵州茅台 600519 获取 3–5 年真实日线，检查日期 / OHLC / 成交量 / 重复值 / 缺失值，原始数据落 `data/raw/`，建立数据字典；验收要求脚本可重复运行、不随意把缺失值填 0、原始与清洗分开。
+
+**完成步骤**
+
+1. 读计划书与第 0 阶段现状（README、`git log`、venv 依赖），确认标的与环境遗留项（GitHub 无推送凭据）。
+2. 实测数据源可用性：yfinance → Yahoo `429`；东财 `push2his.eastmoney.com` 直连 200；AkShare 可安装（`pip install --dry-run` 只新增小包）。
+3. 安装并验证 AkShare。1.20.81 导入被 `curl_cffi` 拦截 → 查 PyPI 各版本 `requires_dist` 定位到 1.17.95 起引入该依赖 → 降级锁定 **1.17.94**，`import akshare` 成功。
+4. 写 `src/data/market_provider.py`（代码/日期规范化、取数、3 次重试退避、失败抛 `MarketDataError` 绝不造假数据、交易日历）。
+5. 写 `src/data/validation.py`（20+ 条只读校验规则：重复、缺失、OHLC、周末、非交易日、交易日历缺口、首尾覆盖等 + Markdown 报告渲染）。
+6. 写 `scripts/fetch_market_data.py`：取数 → 原样落盘 CSV（`utf-8-sig`）+ 同名 `meta.json`（来源/接口/参数/复权/抓取时间/行数/列/dtypes/sha256）→ 读回 CSV 做只读校验 → 输出报告；退出码 0/1/2。
+7. 写离线单测（假 akshare + 合成数据）与真实网络集成测试（默认跳过，`RUN_NETWORK_TESTS=1` 才跑）。
+8. 实跑：东财 `stock_zh_a_hist` 第 1 次成功后持续被断连 → 改用新浪 `stock_zh_a_daily`，不复权 + 前复权各 1211 行；删除失败/旧批次后重跑，只保留一个样本批次 `20261217T150614`。
+9. 写 `docs/data_dictionary.md`，更新 README、`requirements.txt`、实施进度；`pytest` 全绿；本地 `git commit`。
+
+**关键决策**
+
+| 决策 | 结论 | 理由 |
+|---|---|---|
+| 数据源 | AkShare → **新浪 `stock_zh_a_daily`**（备选东财 `stock_zh_a_hist`） | 东财接口在本机出口一次请求后即被限流断连，撑不起"可重复运行"；新浪稳定、免 Key，同一口径支持不复权/前复权/后复权 |
+| 复权口径 | 同时落 `none` 不复权 + `qfq` 前复权**两份快照**，meta 标 `adjust` | 不复权可审计、对应盘面价；前复权供第 4 周收益率计算（茅台分红高，不复权除权跳空会失真；前复权每次分红会重算，必须带批次时间戳、跨批次不可混用） |
+| 范围 | 仅 600519，5 年（20211217~20261217） | 按计划书最小验收；3 年样本太短不利于第 7 周样本外切分；脚本已参数化，五粮液 `--symbol 000858.SZ` 随时补抓 |
+| 落盘 | `data/raw/<代码>/<代码>_<复权>_<批次>.csv` + `.meta.json`，**不入 Git** | 快照可审计（sha256 可校验未被改动）；行情数据有许可限制不随仓库转载 |
+| 校验 | **只读**，输出 `reports/validation/*.validation.md/.json`（入 Git）；清洗留第 2 周 | 发现质量问题与修复分离，便于核对；不填补缺失、不删行 |
+| 代码结构 | `src/data/market_provider.py` + `src/data/validation.py` + `scripts/fetch_market_data.py` + `tests/` | 对齐计划书目录；校验规则可离线单测 |
+| 数据字典 | `docs/data_dictionary.md`，raw CSV 保留原列名不动 | 字典做映射；原始快照不改源数据 |
+
+**遇到的问题与处理**
+
+| 问题 | 现象 / 定位 | 处理 | 教训 |
+|---|---|---|---|
+| AkShare 新版导入失败 | `import akshare` → `ImportError: DLL load failed while importing _wrapper: 应用程序控制策略已阻止此文件`（来自 `curl_cffi`，1.20.81 顶层链 `akshare/__init__.py → utils/http.py → curl_cffi`） | 查 PyPI 各版本 `requires_dist`：`1.17.95` 起依赖 `curl_cffi`；降级锁定最后一个不依赖它的 **1.17.94**，导入与取数均正常 | 本机装库前先查是否引入被拦截 `.pyd` 的依赖；**不绕过**系统策略，只换等效版本 |
+| 东财行情接口限流 | `stock_zh_a_hist` 首次 200 返回 1212 行，紧接着前复权请求 `ProxyError: Remote end disconnected`；重试 3 次、curl 直连 `http=000` 均失败 | 换 AkShare 新浪 `stock_zh_a_daily`（同库、换上游接口），一次成功 | 免费接口主路径必须能连续请求；主路径要有可替换的备选，并共用同一套快照/meta/校验机制 |
+| 新浪与东财字段口径不同 | 新浪：成交量单位「股」、换手率小数、英文列、最新到 12-16；东财：成交量「手」、换手率 %、中文列、含 12-17 当日。抽验 2021-12-17：开/收/高/低/成交额一致，48,403 手 ≈ 4,840,318 股 | 以新浪为准，在数据字典登记全部单位差异 | 跨源核对先统一单位；「股 vs 手」「小数 vs %」「流通股本 vs 总股本」是易错点 |
+| 长假缺口被误报 | 自然日阈值 10 天把国庆/春节 3 处 11 天缺口报 `long_calendar_gap` warning | 接入 `ak.tool_trade_date_hist_sina` 交易日历：缺口内无"应为交易日"→ 节假日休市；区间内部缺交易日才 `error`；请求首尾缺口为 `warning`；无日历时退回启发式 | 能用权威日历精确判定，就不要用阈值猜 |
+| 新浪当日 K 线未发布 | 15:06 抓取，请求结束日 2026-12-17 是交易日但数据最新只到 12-16 → `end_truncated` warning ×1 | 如实保留 warning，不补 0、不改请求区间 | 数据源延迟是正常现象；报告保留痕迹而不是抹掉 |
+| 管道缓冲 + 大包下载慢 | `mini_racer` 15.5 MB 经沙箱代理下载约 9 分钟；pip 输出接管道 `tail` 被缓冲，长时间零输出，一度误判卡死 | 改为后台执行 + 写日志文件，并查看 pip 临时下载文件大小确认在推进 | 大包安装用后台 + 日志文件观察进度，不凭"无输出"判断卡死 |
+| 首版单测 4 条失败 | 校验消息用规范列名（`close`）而测试断言中文「收盘」；自然日差算错（21 vs 22）；元组与列表比较 | 报告消息统一写成「原列名（规范名）」；修正测试期望与测试日历（剔除元旦） | 报告文字要同时对人可读、对程序可核对；测试数据本身也要符合真实交易日历 |
+
+**验收结果**
+
+- 快照：`data/raw/600519/600519_none_20261217T150614.csv`、`600519_qfq_20261217T150614.csv`，各 **1211 行**，区间 **2021-12-17 ~ 2026-12-16**；sha256：`none = ce9ed3dc…f4cf`，`qfq = f3743d51…940b`
+- 校验：**error = 0，warning = 1**（`end_truncated`：12-17 当日新浪未发布）；重复日期 0、缺失值 0、OHLC 违例 0、零成交量 0、周末行 0、区间内缺失交易日 0、节假日缺口 33 处（日历确认为休市，非缺失）
+- 测试：离线 `pytest` → **70 passed, 1 skipped**；网络 `RUN_NETWORK_TESTS=1 pytest tests/test_integration_akshare.py` → **1 passed**
+- 提交：`5a645b4 Add market data ingestion, validation and data dictionary (week 1)`；**未 push**（本地无推送凭据）
+
+**复现命令**（项目根目录，PowerShell）
 
 ```powershell
-# 抓取贵州茅台近 5 年日线（不复权 + 前复权各一份快照），并自动校验
+# 抓取贵州茅台近 5 年日线（不复权 + 前复权各一份快照）并自动校验
 .\.venv\Scripts\python.exe scripts\fetch_market_data.py --symbol 600519 --years 5
 
-# 运行离线测试（真实网络测试默认跳过）
+# 离线测试（网络测试默认跳过）
 .\.venv\Scripts\python.exe -m pytest
+
+# 单独跑真实网络集成测试
+$env:RUN_NETWORK_TESTS = "1"; .\.venv\Scripts\python.exe -m pytest tests\test_integration_akshare.py
 ```
 
-产物（批次 `20261217T150614`）：
+**下次注意**
 
-- `data/raw/600519/600519_none_*.csv` / `.meta.json` —— 不复权原始快照，1211 行，2021-12-17 ~ 2026-12-16
-- `data/raw/600519/600519_qfq_*.csv` / `.meta.json` —— 前复权原始快照，1211 行
-- `reports/validation/600519_*_*.validation.md/.json` —— 只读校验报告
-- `docs/data_dictionary.md` —— 字段、单位、复权口径、meta 字段、校验规则
-
-校验结果：**error = 0，warning = 1**（2026-12-17 为交易日但新浪当日行情未发布，最新到 12-16），无重复日期、无缺失值、无 OHLC 违例；节假日休市缺口已由交易日历确认非缺失。详见数据字典第 4 节。
+1. **不要升级 AkShare 超过 1.17.94**，不要解除 `curl_cffi` 拦截；新增依赖前先 `pip install --dry-run` 核对是否引入被拦的 `.pyd`（拦截清单见「已知环境问题」）。
+2. 行情主路径用 `stock_zh_a_daily`，symbol 必须带交易所前缀（`sh600519` / `sz000858`，适配器 `sina_symbol()` 已处理）；**不支持北交所**（会明确报错）。东财 `stock_zh_a_hist` 只在需要"含当日 K 线"时评估，且要接受限流风险。
+3. 每次重跑生成**新批次**（新时间戳），不覆盖旧快照；不同批次 `qfq` 不可拼接；收益率/波动率/回撤/回测一律用 `qfq`，展示盘面价用 `none`。
+4. 单位牢记：`volume` 股、`amount` 元、`turnover` 小数（0.003853 = 0.3853%）、`outstanding_share` 是**流通股本**（非总股本）。
+5. 第 2 周清洗/入库读快照时：`date` 是字符串 `YYYY-MM-DD`；编码是 `utf-8-sig`，pandas 必须 `pd.read_csv(path, encoding="utf-8-sig")`，否则首列名会带 BOM；**原始文件只读**，清洗结果写 `data/processed/` 或 SQLite，不回写 `data/raw/`。
+6. 校验层保持只读：缺数据只能记录/报错，**禁止填 0、禁止用前值填充冒充真实数据**；warning 要写进报告和说明，不能悄悄消除。
+7. 五粮液 000858.SZ 用同一脚本 `--symbol 000858.SZ --years 5` 抓取，接口、口径、校验完全一致，无需改代码。
+8. GitHub push 仍未打通（无 GCM / token / gh）：需要用户先配 PAT 或装 gh；`.env`、`data/raw/` 已被 `.gitignore` 排除，不要提交。
+9. 每完成一个任务：按本节模板追加记录 → 更新「实施进度」→ `git commit` → 在 `.workbuddy/memory/YYYY-MM-DD.md` 记当日要点。
 
 ## 实施进度
 
