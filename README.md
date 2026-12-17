@@ -42,7 +42,7 @@
 | 开发 | Windows + VS Code |
 | 版本管理 | Git + GitHub |
 | 数据处理 | Python 3.12、pandas、NumPy |
-| 数据库 | SQLite、SQLAlchemy 2.0 |
+| 数据库 | SQLite（标准库 sqlite3 + pandas.read_sql；SQLAlchemy 2.0 已装，暂未使用） |
 | 行情数据 | AkShare 1.17.94（新浪日线 + 交易日历）；yfinance 仅保留依赖不启用 |
 | 可视化 | Plotly |
 | Web | Streamlit |
@@ -140,23 +140,37 @@ equity-business-analytics/
 ├─ pytest.ini
 ├─ .gitignore
 ├─ .env.example
-├─ config/                     # 第 2 周起
+├─ config/
+│  └─ settings.py              # 路径常量 + 公司主数据（600519 research / 000858 peer）
 ├─ scripts/
-│  └─ fetch_market_data.py     # 第 1 周：抓取原始快照 + 调校验 + 出报告
+│  ├─ fetch_market_data.py     # 第 1 周：抓原始快照 + 校验
+│  ├─ build_database.py        # 第 2 周：清洗 raw → processed CSV → 重建 SQLite（一键）
+│  └─ verify_sql.py            # 第 2 周：11 条 SQL vs pandas 独立实现逐条核对
 ├─ src/
 │  └─ data/
 │     ├─ market_provider.py    # AkShare 新浪日线/交易日历适配，失败重试、不造假数据
-│     └─ validation.py         # 行情只读校验（含交易日历判定）
+│     ├─ validation.py         # 行情只读校验（含交易日历判定）
+│     └─ cleaning.py           # 第 2 周：确定性清洗（统一日期/代码/类型、去重、不填补）
+├─ database/
+│  ├─ schema.sql               # 5 张表：companies / prices / financials / trade_calendar / schema_meta
+│  ├─ db.py                    # 连接、init_db(reset)、批量加载、query_df、命名 SQL 解析
+│  ├─ queries/
+│  │  └─ week2_practice.sql    # 11 条练习 SQL（-- name: 分隔）
+│  └─ equity.db                # 生成物，不入 Git
 ├─ tests/
-│  ├─ test_market_provider.py  # 离线单测（假 akshare）
-│  ├─ test_validation.py       # 离线单测（合成数据）
+│  ├─ test_market_provider.py / test_validation.py   # 第 1 周离线单测
+│  ├─ test_cleaning.py         # 第 2 周：清洗规则
+│  ├─ test_database.py         # 第 2 周：建表 / 约束 / 可重复初始化
+│  ├─ test_sql_queries.py      # 第 2 周：内存合成库验证每条 SQL 语义
 │  └─ test_integration_akshare.py  # 真实网络测试，默认跳过
 ├─ docs/
-│  └─ data_dictionary.md       # 数据字典（字段/单位/频率/来源/口径/校验结论）
+│  └─ data_dictionary.md       # 数据字典（字段/单位/复权/校验/清洗/表结构/SQL 核对）
 ├─ reports/
-│  └─ validation/              # 校验报告 md + json（入 Git）
+│  ├─ validation/              # 行情校验报告（入 Git）
+│  └─ sql_checks/              # SQL vs pandas 核对报告（入 Git）
 ├─ data/                       # 不入 Git
-│  ├─ raw/600519/              # 带时间戳的原始快照 CSV + meta.json
+│  ├─ raw/<代码>/              # 带时间戳的原始快照 CSV + meta.json
+│  ├─ processed/<代码>/        # 清洗后的标准长表 CSV + trade_calendar.csv
 │  └─ sample/                  # 公开演示数据（确认许可后才放）
 └─ .venv/                      # 不提交
 ```
@@ -241,11 +255,79 @@ $env:RUN_NETWORK_TESTS = "1"; .\.venv\Scripts\python.exe -m pytest tests\test_in
 8. GitHub push 仍未打通（无 GCM / token / gh）：需要用户先配 PAT 或装 gh；`.env`、`data/raw/` 已被 `.gitignore` 排除，不要提交。
 9. 每完成一个任务：按本节模板追加记录 → 更新「实施进度」→ `git commit` → 在 `.workbuddy/memory/YYYY-MM-DD.md` 记当日要点。
 
+### 2026-12-17｜第 2 周：清洗、SQLite 和 SQL（已完成，代码提交 `7b0bc4b`）
+
+**目标**：统一日期与股票代码，把 raw 快照清洗成标准表；建 `companies` / `prices` / `financials` 表；写入并读取 SQLite；练习至少 8 条 SQL（最近 30 个交易日、月均价、月成交量、区间高低价、年度汇总、缺失记录、重复记录、两家公司区间收益）。验收：SQL 与 pandas 抽样核对一致、数据库可重复初始化。
+
+**完成步骤**
+
+1. 先抓同行五粮液 000858.SZ（复用第 1 周脚本，批次 `20261217T152008`，none/qfq 各 1211 行，error 0 / warning 1 同 `end_truncated`），让“两家公司区间收益”SQL 跑在真实第二家公司上。
+2. 建 `config/settings.py`：路径常量 + `COMPANIES`（600519 research、000858 peer），不把公司信息散落硬编码在脚本里。
+3. 写 `src/data/cleaning.py`：`clean_prices` 纯函数（列名映射 → 日期 `YYYY-MM-DD` → 类型转换 → 去重计数 → 排序 → 类型收口），异常一律 `CleaningError`；`find_latest_snapshots` 取每口径最新快照并校验 sha256；`write_clean_csv` 写 `data/processed/<代码>/<代码>_<复权>_clean_<批次>.csv`。
+4. 写 `database/schema.sql`（5 张表：`companies`、`prices`、`financials`、`trade_calendar`、`schema_meta`，含主键 / 外键 / CHECK / 索引）与 `database/db.py`（stdlib sqlite3、`init_db(reset)` DROP+CREATE、参数化 `executemany`、`query_df`、`load_named_queries`）。
+5. 写 `scripts/build_database.py`：`--reset` 一键（读最新快照 → 清洗并写 processed → 建表 → 加载 companies / prices / trade_calendar / meta → 打印摘要）；交易日历在线取新浪，失败回退 `data/processed/trade_calendar.csv` 缓存。
+6. 写 `database/queries/week2_practice.sql`：11 条命名查询（计划书 8 条 + 复权价对照、数据覆盖、字段缺失 3 条补充）。
+7. 写 `scripts/verify_sql.py`：每条 SQL 与 pandas 独立实现按主键对齐比较（rtol=atol=1e-6），输出 `reports/sql_checks/week2_sql_checks.md`。
+8. 写 `tests/test_cleaning.py` / `test_database.py` / `test_sql_queries.py`：合成数据 + 临时库 / 内存库，不依赖 `data/raw` 与真实 db。
+9. 实跑验证：`--reset` 连续两次与 `--no-reset` 的行数、内容摘要完全一致；`verify_sql` 11/11 一致；全量 `pytest` 127 passed / 1 skipped；更新数据字典 v1.1、README，提交。
+
+**关键决策**
+
+| 决策 | 结论 | 理由 |
+|---|---|---|
+| 清洗层 | 独立 `cleaning.py` + `data/processed` CSV + 入库；只做确定性转换，缺失 / 冲突一律报错不填补 | 与只读校验分离；原始 → 清洗 → 入库可分段核对；同一输入两次清洗字节一致 |
+| 表结构 | `prices` 长表 PK `(symbol, trade_date, adjust)` + `source_batch`；`financials` 宽表核心字段（本周空表）；`trade_calendar(cal_date, is_open)`；`schema_meta` | 复权作维度显式过滤、不混价；宽表便于第 3 周公式与 SQL；日历表支撑缺失检测与第 4 周年化；meta 记批次可审计 |
+| 五粮液 | 本周即抓 `000858.SZ` | “两家公司区间收益”需真实第二家公司；脚本已参数化，第 5 周同行对比直接用 |
+| SQL 交付 | `week2_practice.sql`（`-- name:` 分隔）+ `verify_sql.py`（SQL vs pandas）+ pytest 内存库语义测试 | 直接可跑、自动验收、可回归 |
+| 初始化 | `schema.sql` + `db.py` + `scripts/build_database.py --reset` 一键 | 一条命令可重复初始化；`--no-reset` 支持增量重载 |
+
+**遇到的问题与处理**
+
+| 问题 | 现象 / 定位 | 处理 | 教训 |
+|---|---|---|---|
+| 新浪流通股本浮点误差 | `outstanding_share` 出现 `3881445239.9999995`（真实值 3,881,445,240 股），被“非整数即报错”拦下 | 整数判定加 `1e-3` 容差后再 round 转 Int64 | 浮点存储的整数列不能直接 `% 1` 判整；容差要小到不放过 100.5 这类真非整数 |
+| pandas 3 Index 行为差异 | `DatetimeIndex.strftime()`、`DatetimeIndex.year == 2024` 在 pandas 3 返回 ndarray，测试里 `.to_numpy()` 报 `AttributeError` | 去掉测试中的 `.to_numpy()` | pandas 3 与 2.x 教程差异再遇一次；写测试以实际返回类型为准 |
+| pandas 包装 sqlite 异常 | `pandas.read_sql_query` 查不存在的表时抛 `pandas.errors.DatabaseError`，不是 `sqlite3.OperationalError` | 测试断言两者都接受 | 跨层的异常类型会变，测试别把底层异常类型写死 |
+| `find` 命令被 Windows 版劫持 | Git Bash 下 `find data/processed -type f` 报 `FIND: 参数格式不正确`（走到系统 `find.exe`） | 改用 `ls` / Python `Path.glob` 列文件 | 该沙箱 PATH 里 `find` 不稳定，列文件用 Glob 工具或 Python |
+
+**验收结果**
+
+- 数据库 `database/equity.db`（不入 Git）：`companies=2`、`prices=4844`（2 股 × 2 口径 × 1211 行，去重 0）、`financials=0`（故意空表）、`trade_calendar=8797`、`schema_meta=9`；`--reset` 连跑两次 + `--no-reset` 一次，行数与摘要（`SUM(close)=4040328.86`、`SUM(volume)=59347306874`、`MAX(trade_date)=2026-12-16`）完全一致 → **可重复初始化**
+- processed：4 份 `<代码>_<复权>_clean_<批次>.csv` + `trade_calendar.csv`；清洗摘要：各 1211→1211 行，去重 0，区间 2021-12-17 ~ 2026-12-16
+- SQL：`verify_sql.py` → **11/11 一致**（含 3 条预期 0 行的质量检查）；2025 年区间收益：五粮液 **-17.1831%**、贵州茅台 **-4.0270%**（各 243 个交易日）；最新收盘价（2026-12-16）none 与 qfq 一致：000858 76.60 元、600519 1514.02 元
+- 测试：`pytest` → **127 passed, 1 skipped**（网络集成测试照旧默认跳过）
+- 提交：`7b0bc4b Add cleaning layer, SQLite schema, database builder and SQL/pandas cross-checks (week 2)`
+
+**复现命令**（项目根目录，PowerShell）
+
+```powershell
+# 第 2 周完整流水线：清洗 raw → processed → 重建 SQLite（可反复执行）
+.\.venv\Scripts\python.exe scripts\build_database.py --reset
+
+# 11 条 SQL vs pandas 核对（生成 reports/sql_checks/week2_sql_checks.md）
+.\.venv\Scripts\python.exe scripts\verify_sql.py
+
+# 全量离线测试
+.\.venv\Scripts\python.exe -m pytest
+```
+
+**下次注意**
+
+1. 价格 / 收益率类查询一律写 `WHERE adjust = 'qfq'`；成交量 / 成交额用 `adjust = 'none'`（两者量额相同，但口径显式写出）。不要 `SELECT AVG(close) FROM prices` 不写 adjust——会把两种复权价混在一起算。
+2. `financials` 表 0 行是**故意的**（不放假数据）；第 3 周接 AkShare 财报后填充，`period_type`（annual/quarter/ttm）与 `statement_scope`（consolidated/parent）两个维度必须如实标注，金额统一「元」。
+3. 清洗层不要改成“顺手填补缺失”：脏数据就让 `CleaningError` 冒出来。整数列的 `1e-3` 容差只用于判整，不用于修价格。
+4. `prices` 主键已保证无重复，SQL 的 `duplicate_records` 永远 0 行——别为演示非零结果去掉主键。
+5. 交易日历在线取失败会退回 `data/processed/trade_calendar.csv` 缓存；缓存被删则建库依赖网络。
+6. 新标的入库只需三步：`fetch_market_data.py --symbol <代码> --years 5` → 在 `config/settings.py` 的 `COMPANIES` 登记 → `build_database.py --reset`。
+7. `database/equity.db`、`data/processed/` 均被 `.gitignore` 排除，换机器先跑 `build_database.py --reset`；仓库只保留 DDL、SQL、测试、核对报告。
+8. 第 4 周年化因子可用 `trade_calendar` 统计：数据里 2025 年 243 个交易日、2022–2024 年各 242 个，口径要写清（例如用 242 或滚动窗口均值）。
+9. 本机 `find` 命令在 Git Bash 下不可靠（会走到 Windows `find.exe`），列文件用 Glob 工具或 Python `Path.glob`。
+
 ## 实施进度
 
 - [x] 第 0 阶段：环境准备（Python / Git / VS Code / 虚拟环境 / 依赖 / 仓库）
 - [x] 第 1 周：获取行情数据（AkShare 新浪日线 5 年，不复权 + 前复权快照，只读校验，数据字典）
-- [ ] 第 2 周：清洗、SQLite 和 SQL
+- [x] 第 2 周：清洗、SQLite 和 SQL（cleaning.py → processed CSV → SQLite 5 表 → 11 条 SQL vs pandas 核对一致）
 - [ ] 第 3 周：财务指标
 - [ ] 第 4 周：市场表现与风险
 - [ ] 第 5 周：同行比较和经营报告
