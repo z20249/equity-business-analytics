@@ -1,10 +1,10 @@
 # 数据字典：A 股行情日线
 
-版本：1.1｜更新日期：2026-12-17｜维护：项目所有者
+版本：1.2｜更新日期：2026-12-17｜维护：项目所有者
 
 本文件记录 `data/raw/` 下行情原始快照的字段含义、单位、频率、来源、抓取时间与质量校验结论，
-以及第 2 周加入的清洗规则、SQLite 表结构与 SQL 核对结果。
-**原始快照保留数据源原样（列名、数值不做任何修改）；清洗与入库规则见第 7 节。**
+以及第 2 周加入的清洗规则、SQLite 表结构与 SQL 核对结果、第 3 周加入的财务数据（新浪三大报表 → `financials` 表）。
+**原始快照保留数据源原样（列名、数值不做任何修改）；清洗与入库规则见第 7、8 节。**
 
 ## 1. 数据源与抓取参数
 
@@ -170,6 +170,7 @@ ImportError: DLL load failed while importing _wrapper: 应用程序控制策略�
 |---|---|---|
 | 2026-12-17 | 1.0 | 初版：确定新浪 `stock_zh_a_daily` 为行情主路径，登记 9 个原始字段、复权口径、meta 字段、校验规则与本次质量结论 |
 | 2026-12-17 | 1.1 | 补入五粮液 000858 快照与校验结论；新增第 7 节：清洗规则、processed 文件规范、SQLite 表结构、可重复初始化与 11 条 SQL 核对结果 |
+| 2026-12-17 | 1.2 | 新增第 8 节：财务数据（新浪三大报表快照、字段映射、annual/quarter=单季/ttm 口径、清洗闸门与入库）；`financials` 表增加 `source_batch` 列并填充 138 行；指标口径另见 `docs/metric_definitions.md` |
 
 ## 7. 清洗与入库（第 2 周）
 
@@ -202,7 +203,7 @@ ImportError: DLL load failed while importing _wrapper: 应用程序控制策略�
 |---|---|---|---|
 | `companies` | `symbol` | `exchange`(SH/SZ/BJ)、`name`、`role`(research/peer/other)、`currency`、`updated_at`；symbol 必须 6 位数字 | 公司主数据：600519 贵州茅台 research、000858 五粮液 peer |
 | `prices` | `(symbol, trade_date, adjust)` | `open/high/low/close`(>0)、`volume`(≥0, 股)、`amount`(元)、`outstanding_share`(股)、`turnover`(小数)、`source_batch`；外键 → `companies`；索引 `(symbol, adjust, trade_date)` | 行情长表：**不复权与前复权各占一行**，用 `adjust` 区分 |
-| `financials` | `(symbol, report_period, period_type, statement_scope)` | `period_type`(annual/quarter/ttm)、`statement_scope`(consolidated/parent)、`unit`(默认 yuan)、`revenue/gross_profit/net_profit/net_profit_attributable/total_assets/total_liabilities/total_equity/equity_attributable/operating_cash_flow`、`source/source_version/fetched_at` | 财务宽表，金额统一「元」；**第 2 周只建空表（0 行），不放假数据**，第 3 周接财报填充 |
+| `financials` | `(symbol, report_period, period_type, statement_scope)` | `period_type`(annual/quarter=单季/ttm)、`statement_scope`(consolidated/parent)、`currency`/`unit`(默认 CNY/yuan)、`revenue/gross_profit/net_profit/net_profit_attributable/total_assets/total_liabilities/total_equity/equity_attributable/operating_cash_flow`、`source/source_version/fetched_at/source_batch` | 财务宽表，金额统一「元」；第 2 周建空表，**第 3 周已由新浪三大报表填充 138 行**（见第 8 节） |
 | `trade_calendar` | `cal_date` | `is_open`(0/1) | 交易日历（8797 个交易日，1990-12-19 ~ 2026-12-31）；支撑缺失交易日检测、第 4 周年化因子 |
 | `schema_meta` | `key` | `value` | 构建元数据：`schema_version`、`built_at`、`snapshot_batches`、`prices_rows`、`calendar_days` 等 |
 
@@ -211,7 +212,7 @@ ImportError: DLL load failed while importing _wrapper: 应用程序控制策略�
 
 **本次构建结果**（2026-12-17，连续两次 `--reset` 行数与内容摘要完全一致，验证可重复初始化）：
 
-- `companies=2`，`prices=4844`（2 只 × 2 口径 × 1211 行；去重 0），`financials=0`，`trade_calendar=8797`
+- `companies=2`，`prices=4844`（2 只 × 2 口径 × 1211 行；去重 0），`financials=0`（第 2 周建表时为空表；第 3 周已填充 138 行，见第 8 节），`trade_calendar=8797`
 - 每只股票每口径：1211 行，2021-12-17 ~ 2026-12-16，`distinct_dates=1211`
 - 快照批次：`600519 → 20261217T150614`，`000858 → 20261217T152008`（写入 `prices.source_batch` 与 `schema_meta`）
 
@@ -242,3 +243,57 @@ ImportError: DLL load failed while importing _wrapper: 应用程序控制策略�
 | 贵州茅台 600519 | 2025-01-02 | 1401.79 | 1345.34 | 243 | **-4.0270%** |
 
 最新收盘价（2026-12-16）：000858 为 76.60 元、600519 为 1514.02 元，`none` 与 `qfq` 一致（验证前复权以最新价为基准）。
+
+## 8. 财务数据（第 3 周）
+
+### 8.1 数据源与原始快照
+
+| 项目 | 内容 |
+|---|---|
+| 数据源 | AkShare `1.17.94` → 新浪财经三大报表 `ak.stock_financial_report_sina`（`stock="sh600519"` / `"sz000858"`，`symbol="利润表"/"资产负债表"/"现金流量表"`） |
+| 覆盖标的 | 贵州茅台 `600519`、五粮液 `000858` |
+| 批次号 | `20261217T153959`（两只股票三张表同一批次） |
+| 抓取时间 | 600519：`2026-12-17T15:40:02+08:00`；000858：`2026-12-17T15:40:06+08:00` |
+| 数据形态 | **累计报告期值**（Q1 / 半年 / 前三季 / 全年），金额单位「元」，报告期倒序 |
+| 报表范围 | 原始 `类型` 列全部为「合并期末」→ `statement_scope = 'consolidated'`；**新浪接口不提供母公司报表** |
+| 存储位置 | `data/raw/financials/<代码>/<代码>_<income|balance|cashflow>_<批次>.csv` + `.meta.json`（sha256、来源、接口、抓取时间、行数、dtypes），`utf-8-sig`，**不入 Git** |
+
+原始快照行数（全历史）：
+
+| 代码 | 利润表 income | 资产负债表 balance | 现金流量表 cashflow |
+|---|---|---|---|
+| 600519 | 104 行（1998-12-31 ~ 2026-09-30） | 104 行（同区间） | 100 行（2000-12-31 ~ 2026-09-30） |
+| 000858 | 112 行（1995-12-31 ~ 2026-09-30） | 112 行（同区间） | 104 行（1998-12-31 ~ 2026-09-30） |
+
+### 8.2 字段映射（原始报表列 → `financials` 列）
+
+| `financials` 列 | 原始报表列 | 说明 |
+|---|---|---|
+| `revenue` | 利润表「营业收入」 | **不是**「营业总收入」（后者含财务公司利息收入等；茅台 2025 年 1720.54 亿 vs 1688.38 亿） |
+| `gross_profit` | 利润表「营业收入」−「营业成本」 | **派生字段**；营业成本缺失则为空 |
+| `net_profit` | 利润表「净利润」 | 合并口径，含少数股东损益 |
+| `net_profit_attributable` | 利润表「归属于母公司所有者的净利润」 | 归母口径 |
+| `total_assets` | 资产负债表「资产总计」 | 期末时点 |
+| `total_liabilities` | 资产负债表「负债合计」 | 期末时点 |
+| `total_equity` | 资产负债表「所有者权益(或股东权益)合计」 | 期末时点 |
+| `equity_attributable` | 资产负债表「归属于母公司股东权益合计」 | 期末时点 |
+| `operating_cash_flow` | 现金流量表「经营活动产生的现金流量净额」 | 原始为累计值，单季/TTM 由清洗层换算 |
+| `source` / `source_version` / `fetched_at` / `source_batch` | meta.json | `akshare` / `1.17.94` / 抓取时间 / 批次号 |
+
+### 8.3 清洗规则与期间口径（`src/data/financials_cleaning.py`）
+
+- **校验**：报告日 `YYYYMMDD` → `YYYY-MM-DD` 且必须是季末（03-31/06-30/09-30/12-31）；同一报表报告日不得重复；金额列必须是数字（空值保留为空）；`类型` 必须全部包含「合并」；**资产负债表在输出区间内必须配平**：|资产总计 −（负债合计 + 所有者权益合计）| ≤ max(1 元, 资产总计×1e-6)，否则抛 `FinancialsCleaningError`。
+- **期间口径**（`financials.period_type`）：
+  - `annual`：年报**累计值**（报告期 12-31），直接取原始报表值；
+  - `quarter`：**单季度**。流量指标（营收、毛利、净利润、归母净利润、经营现金流）按累计差分：Q1 = Q1 累计；Q2 = 半年 − Q1；Q3 = 前三季 − 半年；Q4 = 全年 − 前三季；存量指标（资产/负债/权益）取季末时点值；
+  - `ttm`：**滚动 4 个季度**。流量 = 本季累计 + 上年年报 − 上年同季累计（例：2026-09-30 TTM = 2026 前三季 + 2025 全年 − 2025 前三季）；存量取期末时点值；
+  - 前序数据缺失 → 派生值留空（NaN），**不填补**；单季指标不年化（指标层面）。
+- **输出**：`data/processed/<代码>/<代码>_financials_clean_<批次>.csv`（`utf-8-sig`，19 列），默认 `start_date = 2019-01-01`（更早的原始数据仍参与 2019 年 TTM 的计算，但不输出）。每只股票 **69 行 = annual 7（2019–2025）+ quarter 31（2019Q1–2026Q3）+ ttm 31**；两只共 **138 行**。
+- **质量闸门记录**：输出区间内 600519 最大配平差 0.00006 元、000858 最大配平差 0.00003 元（浮点舍入，属正常）；输出区间之前 600519 有 1 期不平（2001-06-30，差额约 1042 万元，历史旧数据，仅计数 `pre_start_imbalance_periods=1`，不阻断建库）；000858 区间前无不平。
+- **入库**：`scripts/build_database.py --reset` 一并重建 `financials`（`financials` 新增 `source_batch` 列记录批次）；`schema_meta` 新增 `financials_rows`、`financials_batches`、`financials_start`。
+
+### 8.4 与行情数据的口径差异（使用注意）
+
+- `prices` 是**交易日频率、复权价（元/股）**；`financials` 是**报告期频率、报表原值（元，未复权、未年化）**，两者不能直接按日期等值 join。
+- `financials` 只有报告期末 `report_period`，**没有公告日期**：用于回测/事件研究时不能把报告期末当作信息可得日（前视偏差），必须滞后对齐。
+- 财务指标（毛利率、净利率、ROE、资产负债率、总资产周转率、营收同比、净利润同比、经营现金流净额、经营现金流/净利润）的公式、单位、限制、边界规则见 [docs/metric_definitions.md](metric_definitions.md)；真实数据计算结果见 `reports/financial_metrics/financial_metrics.md`。

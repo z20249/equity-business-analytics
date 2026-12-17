@@ -41,6 +41,28 @@ PRICE_COLUMNS: tuple[str, ...] = (
 
 COMPANY_COLUMNS: tuple[str, ...] = ("symbol", "exchange", "name", "role", "currency", "updated_at")
 
+FINANCIAL_COLUMNS: tuple[str, ...] = (
+    "symbol",
+    "report_period",
+    "period_type",
+    "statement_scope",
+    "currency",
+    "unit",
+    "revenue",
+    "gross_profit",
+    "net_profit",
+    "net_profit_attributable",
+    "total_assets",
+    "total_liabilities",
+    "total_equity",
+    "equity_attributable",
+    "operating_cash_flow",
+    "source",
+    "source_version",
+    "fetched_at",
+    "source_batch",
+)
+
 
 # ---------------------------------------------------------------- 连接与初始化
 
@@ -150,6 +172,29 @@ def replace_prices_for_symbol(conn: sqlite3.Connection, symbol: str, frames: Ite
     for frame in frames:
         total += insert_prices(conn, frame)
     return total
+
+
+def insert_financials(conn: sqlite3.Connection, frame: pd.DataFrame) -> int:
+    """批量写入 financials（18 列全量），返回写入行数。重复主键盘触发 IntegrityError。"""
+    missing = [c for c in FINANCIAL_COLUMNS if c not in frame.columns]
+    if missing:
+        raise ValueError(f"financials DataFrame 缺少列：{missing}")
+    placeholders = ",".join("?" for _ in FINANCIAL_COLUMNS)
+    sql = f"INSERT INTO financials ({','.join(FINANCIAL_COLUMNS)}) VALUES ({placeholders})"
+    records = [
+        tuple(_to_sql_value(v) for v in row)
+        for row in frame[list(FINANCIAL_COLUMNS)].itertuples(index=False, name=None)
+    ]
+    with conn:
+        conn.executemany(sql, records)
+    return len(records)
+
+
+def replace_financials_for_symbol(conn: sqlite3.Connection, symbol: str, frame: pd.DataFrame) -> int:
+    """删除某只股票的全部财务数据后重新写入（``--no-reset`` 增量重载用）。"""
+    with conn:
+        conn.execute("DELETE FROM financials WHERE symbol = ?", (symbol,))
+    return insert_financials(conn, frame)
 
 
 def insert_trade_calendar(conn: sqlite3.Connection, dates: Iterable[Any]) -> int:

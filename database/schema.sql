@@ -41,8 +41,11 @@ CREATE TABLE prices (
 );
 CREATE INDEX idx_prices_symbol_adjust_date ON prices (symbol, adjust, trade_date);
 
--- 财务数据（宽表核心字段；第 2 周只建空表，第 3 周接入 AkShare 财报后填充）
--- 金额单位统一为 元（unit = 'yuan'）；合并报表 = consolidated，母公司报表 = parent
+-- 财务数据（宽表核心字段；来源：新浪三大报表之合并报表，金额统一「元」unit='yuan'）
+-- period_type 口径：annual = 年报累计值（12-31）；quarter = 单季度（流量按累计差分，存量取期末时点）；
+--                  ttm = 滚动 4 季（流量 = 本季累计 + 上年年报 − 上年同季累计，存量取期末时点）
+-- statement_scope：consolidated = 合并报表；parent = 母公司报表（当前数据源仅提供合并报表，无 parent 行）
+-- 指标公式、边界规则见 docs/metric_definitions.md
 CREATE TABLE financials (
     symbol                  TEXT NOT NULL,
     report_period           TEXT NOT NULL
@@ -63,6 +66,7 @@ CREATE TABLE financials (
     source                  TEXT,
     source_version          TEXT,
     fetched_at              TEXT,
+    source_batch            TEXT,
     PRIMARY KEY (symbol, report_period, period_type, statement_scope),
     FOREIGN KEY (symbol) REFERENCES companies (symbol) ON DELETE CASCADE
 );
