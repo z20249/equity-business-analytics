@@ -222,6 +222,67 @@ def test_financials_table_is_ready_but_empty(fresh_db: Path):
         conn.close()
 
 
+# ---------------------------------------------------------------- 只读视图（口径防护）
+
+
+def test_readonly_views_exist_and_filter_by_dimension(fresh_db: Path):
+    conn = db.connect(fresh_db)
+    try:
+        views = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'view'")}
+        assert {
+            "v_financials_annual",
+            "v_financials_quarter",
+            "v_financials_ttm",
+            "v_prices_qfq",
+            "v_prices_none",
+        }.issubset(views)
+
+        db.upsert_companies(conn, [make_company()])
+        db.insert_prices(
+            conn,
+            pd.DataFrame(
+                [
+                    make_price_row(adjust="qfq", trade_date="2024-01-02"),
+                    make_price_row(adjust="none", trade_date="2024-01-02"),
+                    make_price_row(adjust="qfq", trade_date="2024-01-03"),
+                ]
+            ),
+        )
+        for period_type in ("annual", "quarter", "ttm"):
+            with conn:
+                conn.execute(
+                    """INSERT INTO financials (symbol, report_period, period_type, statement_scope,
+                           revenue, source, source_version, fetched_at)
+                       VALUES ('600519', '2024-12-31', ?, 'consolidated', 1000, 'test', '0', '2026-12-17')""",
+                    (period_type,),
+                )
+
+        assert int(db.query_df("SELECT COUNT(*) AS n FROM v_prices_qfq", conn=conn).iloc[0]["n"]) == 2
+        assert int(db.query_df("SELECT COUNT(*) AS n FROM v_prices_none", conn=conn).iloc[0]["n"]) == 1
+        for view in ("v_financials_annual", "v_financials_quarter", "v_financials_ttm"):
+            assert int(db.query_df(f"SELECT COUNT(*) AS n FROM {view}", conn=conn).iloc[0]["n"]) == 1
+        # 视图与基表显式过滤结果一致
+        base = db.query_df("SELECT COUNT(*) AS n FROM financials WHERE period_type = 'ttm'", conn=conn)
+        assert int(base.iloc[0]["n"]) == int(
+            db.query_df("SELECT COUNT(*) AS n FROM v_financials_ttm", conn=conn).iloc[0]["n"]
+        )
+    finally:
+        conn.close()
+
+
+def test_init_db_reset_twice_recreates_views(tmp_path: Path):
+    """reset 连跑两次不能因视图残留而失败（schema.sql 必须先 DROP VIEW IF EXISTS）。"""
+    path = tmp_path / "views.db"
+    db.init_db(path, reset=True)
+    db.init_db(path, reset=True)
+    conn = db.connect(path)
+    try:
+        views = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'view'")}
+        assert {"v_financials_annual", "v_prices_qfq"}.issubset(views)
+    finally:
+        conn.close()
+
+
 def test_trade_calendar_and_schema_meta(fresh_db: Path):
     import datetime as dt
 

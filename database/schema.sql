@@ -1,7 +1,12 @@
 -- Equity & Business Analytics Workbench — SQLite schema v1.0
 -- 用法：由 database/db.py 的 init_db(reset=True) 执行（DROP + CREATE，可重复初始化）
 -- SQLite 没有 DATE 类型，日期统一存 ISO 文本 'YYYY-MM-DD'（字典序即时间序）
--- DROP 顺序：先删子表，再删父表
+-- DROP 顺序：先删视图，再删子表，最后删父表
+DROP VIEW IF EXISTS v_financials_annual;
+DROP VIEW IF EXISTS v_financials_quarter;
+DROP VIEW IF EXISTS v_financials_ttm;
+DROP VIEW IF EXISTS v_prices_qfq;
+DROP VIEW IF EXISTS v_prices_none;
 
 DROP TABLE IF EXISTS prices;
 DROP TABLE IF EXISTS financials;
@@ -83,3 +88,13 @@ CREATE TABLE schema_meta (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+
+-- 只读视图：口径安全入口。
+-- 直接查基表而不带口径过滤是危险的：同一 report_period 在 financials 有
+-- annual/quarter/ttm 三行（含义不同），同一交易日在 prices 有 none/qfq 两行（价格不同）。
+-- 下游查询优先走视图；裸查基表时必须显式 WHERE period_type / adjust。
+CREATE VIEW v_financials_annual  AS SELECT * FROM financials WHERE period_type = 'annual';
+CREATE VIEW v_financials_quarter AS SELECT * FROM financials WHERE period_type = 'quarter';
+CREATE VIEW v_financials_ttm     AS SELECT * FROM financials WHERE period_type = 'ttm';
+CREATE VIEW v_prices_qfq         AS SELECT * FROM prices    WHERE adjust = 'qfq';
+CREATE VIEW v_prices_none        AS SELECT * FROM prices    WHERE adjust = 'none';

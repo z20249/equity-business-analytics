@@ -62,6 +62,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--financials-dir", default=str(settings.RAW_DIR / "financials"), help="财报原始快照根目录")
     parser.add_argument("--processed-dir", default=str(settings.PROCESSED_DIR), help="清洗结果输出根目录")
     parser.add_argument("--financials-start", default=FINANCIALS_DEFAULT_START, help="financials 输出的最早报告期")
+    parser.add_argument(
+        "--allow-shrink",
+        action="store_true",
+        help="允许使用覆盖缩水的最新快照（行数变少或日期跨度变窄时默认报错防呆）",
+    )
     return parser
 
 
@@ -123,7 +128,7 @@ def main(argv: list[str] | None = None) -> int:
         prepared: list[dict] = []
         batches: dict[str, str] = {}
         for code in symbols:
-            snaps = find_latest_snapshots(raw_dir, code)
+            snaps = find_latest_snapshots(raw_dir, code, allow_shrink=args.allow_shrink)
             for adjust in settings.DEFAULT_ADJUSTS:
                 if adjust not in snaps:
                     raise CleaningError(
@@ -148,7 +153,7 @@ def main(argv: list[str] | None = None) -> int:
             if not folder.exists() or not any(folder.glob("*.meta.json")):
                 fin_skipped.append(code)
                 continue
-            f_snaps = find_latest_financial_snapshots(financials_dir, code)
+            f_snaps = find_latest_financial_snapshots(financials_dir, code, allow_shrink=args.allow_shrink)
             income = pd.read_csv(f_snaps["income"]["csv_path"], encoding=CSV_ENCODING)
             balance = pd.read_csv(f_snaps["balance"]["csv_path"], encoding=CSV_ENCODING)
             cashflow = pd.read_csv(f_snaps["cashflow"]["csv_path"], encoding=CSV_ENCODING)

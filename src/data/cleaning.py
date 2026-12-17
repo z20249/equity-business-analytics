@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -240,11 +241,41 @@ def sha256_of_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def find_latest_snapshots(raw_dir: Path, symbol: str) -> dict[str, dict[str, Any]]:
+def _snapshot_coverage(meta: dict[str, Any]) -> tuple[int | None, str | None, str | None]:
+    """从 meta 提取覆盖范围 ``(行数, 起始日期, 结束日期)``；缺字段为 None（比较时跳过该维度）。"""
+    rows = meta.get("row_count")
+    rows = int(rows) if rows is not None else None
+    first = meta.get("actual_first_date") or None
+    last = meta.get("actual_last_date") or None
+    return rows, (str(first) if first else None), (str(last) if last else None)
+
+
+def _coverage_regressions(new: tuple, old: tuple) -> list[str]:
+    """new 相对 old 的覆盖缩水维度：行数变少 / 起始更晚 / 结束更早（日期按字典序即时间序）。"""
+    n_rows, n_first, n_last = new
+    o_rows, o_first, o_last = old
+    reasons: list[str] = []
+    if n_rows is not None and o_rows is not None and n_rows < o_rows:
+        reasons.append(f"行数 {n_rows} < {o_rows}")
+    if n_first is not None and o_first is not None and n_first > o_first:
+        reasons.append(f"起始日期 {n_first} 晚于 {o_first}")
+    if n_last is not None and o_last is not None and n_last < o_last:
+        reasons.append(f"结束日期 {n_last} 早于 {o_last}")
+    return reasons
+
+
+def find_latest_snapshots(
+    raw_dir: Path, symbol: str, *, allow_shrink: bool = False
+) -> dict[str, dict[str, Any]]:
     """在 ``data/raw/<代码>/`` 下找每个复权口径**最新**的快照，并校验 sha256 完整性。
 
     返回 ``{adjust: {"meta": dict, "csv_path": Path, "meta_path": Path, "batch": str}}``。
     优先按 meta 里的 ``fetched_at`` 选最新；sha256 不匹配直接报错（快照可能被改动）。
+
+    防缩水：若最新批次相对同口径任一旧批次出现覆盖缩水（行数变少 / 日期跨度变窄），
+    默认抛 :class:`CleaningError`（防止误用短窗口重抓覆盖掉长历史）；
+    确认要使用缩水批次时传 ``allow_shrink=True``（CLI 对应 ``build_database.py --allow-shrink``），
+    仅放行并打警告，不改变选择结果。
     """
     code, _exchange = normalize_symbol(symbol)
     symbol_dir = Path(raw_dir) / code
@@ -252,7 +283,7 @@ def find_latest_snapshots(raw_dir: Path, symbol: str) -> dict[str, dict[str, Any
     if not meta_files:
         raise CleaningError(f"未找到 {code} 的原始快照（{symbol_dir}），请先运行 scripts/fetch_market_data.py")
 
-    best: dict[str, dict[str, Any]] = {}
+    candidates: dict[str, list[dict[str, Any]]] = {}
     for meta_path in meta_files:
         meta = json.loads(meta_path.read_text(encoding="utf-8"))
         csv_name = meta.get("csv_file") or meta_path.name.replace(".meta.json", ".csv")
@@ -265,10 +296,42 @@ def find_latest_snapshots(raw_dir: Path, symbol: str) -> dict[str, dict[str, Any
                 f"快照 sha256 校验失败（文件可能被改动）：{csv_path.name}；"
                 f"meta={meta.get('sha256')}，实际={actual_sha}"
             )
-        adjust = meta["adjust"]
-        current = best.get(adjust)
-        if current is None or str(meta["fetched_at"]) > str(current["meta"]["fetched_at"]):
-            stem = Path(csv_name).stem  # <代码>_<复权>_<批次>
-            batch = stem.split("_", 2)[-1]
-            best[adjust] = {"meta": meta, "csv_path": csv_path, "meta_path": meta_path, "batch": batch}
+        stem = Path(csv_name).stem  # <代码>_<复权>_<批次>
+        entry = {
+            "meta": meta,
+            "csv_path": csv_path,
+            "meta_path": meta_path,
+            "batch": stem.split("_", 2)[-1],
+            "coverage": _snapshot_coverage(meta),
+        }
+        candidates.setdefault(str(meta["adjust"]), []).append(entry)
+
+    best: dict[str, dict[str, Any]] = {}
+    for adjust, entries in candidates.items():
+        chosen = max(entries, key=lambda e: str(e["meta"]["fetched_at"]))
+        regressions: list[str] = []
+        for other in entries:
+            if other is chosen:
+                continue
+            for reason in _coverage_regressions(chosen["coverage"], other["coverage"]):
+                regressions.append(f"较批次 {other['batch']}：{reason}")
+        if regressions:
+            n_rows, n_first, n_last = chosen["coverage"]
+            o = max(
+                (e for e in entries if e is not chosen),
+                key=lambda e: str(e["meta"]["fetched_at"]),
+            )
+            o_rows, o_first, o_last = o["coverage"]
+            detail = (
+                f"快照覆盖缩水：{code} {adjust} 最新批次 {chosen['batch']}"
+                f"（行数 {n_rows}，{n_first} ~ {n_last}）不如旧批次 {o['batch']}"
+                f"（行数 {o_rows}，{o_first} ~ {o_last}）：{'；'.join(regressions)}"
+            )
+            if not allow_shrink:
+                raise CleaningError(
+                    detail + "。默认拒绝以防误用短窗口重抓覆盖长历史；"
+                    "确认要使用缩水批次请加 --allow-shrink（build_database.py）或 allow_shrink=True"
+                )
+            print(f"警告（已放行）：{detail}", file=sys.stderr)
+        best[adjust] = {k: chosen[k] for k in ("meta", "csv_path", "meta_path", "batch")}
     return best

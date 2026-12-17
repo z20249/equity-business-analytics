@@ -406,6 +406,51 @@ $env:RUN_NETWORK_TESTS = "1"; .\.venv\Scripts\python.exe -m pytest tests\test_in
 8. `build_database.py --reset` 会重建全部表：本地缺 `data/raw/financials/<代码>/` 快照时该标的会被跳过并提示先跑 `fetch_financials.py`；`financials` 只有 `--no-reset` 时才按标的替换。
 9. 本机教训沿用：季末日期别用 `- DateOffset(months=3)`；pandas 3 的 `DatetimeIndex` 属性返回 ndarray；`find` 命令不可靠——列文件用 Glob 工具或 `Path.glob`。
 
+### 2026-12-17｜第 4 周前独立审计与修复（已完成，提交见 `git log`）
+
+**任务与目标**：第 4 周开工前做一次独立的代码与数据审计（先只读、不改文件），按 A 行情管道 / B SQLite / C 财务指标 / D Git 四维度对照计划书验收标准；确认现状后修复高优先级问题，修复方案先经确认再执行（执行者不自审自改）。
+
+**审计结论**：**地基扎实，无阻塞级问题，可开第 4 周**。独立核对（不复述既有报告）：SQL vs pandas 三项抽核一致（最近 30 日逐值相同、2025 月均价最大差 2e-13、区间高低价相同）；财报勾稽精确（2025 四单季和 = 年度、TTM = 四季和，两股差 0.0000）；600519 2025 七项指标手工复算与 `reports/financial_metrics/` 逐位一致；prices 4844 行无重复、区间内无缺失交易日、OHLC 关系 0 违例；financials 138 行配平 0 违例、口径全为合并/元；Git 受控文件无数据无密钥。
+
+**发现与处置**
+
+| 严重度 | 问题 | 处置 |
+|---|---|---|
+| 高 | GitHub 8 个提交全在本地、无推送凭据（磁盘一坏全没） | 待用户在自己终端配凭据后 `git push`（密钥不经过对话） |
+| 中 | 快照只按 `fetched_at` 选最新、不比覆盖——重抓短窗口会**静默缩水**历史 | **已修**：覆盖缩水默认报错，`--allow-shrink` 显式放行 |
+| 中 | `financials` 同日三 `period_type`、`prices` 双 `adjust` 并存，ad-hoc SQL 不过滤即混口径 | **已修**：5 个口径只读视图 + 命名 SQL lint 测试 |
+| 低 | README「数据源决策」陈旧行、requirements 注释不实、死代码、`trade_calendar` 只存 `is_open=1` 等 | **按用户要求推迟到整个项目结束前统一处理**（清单见「下次注意」） |
+
+**完成步骤**（方案先经 grill-me 逐分支确认，3 个分支均采纳推荐项）
+
+1. 只读审计：通读全部源码/测试/文档；独立跑 SQL vs pandas 核对、财报勾稽、指标手工复算、pytest、Git 卫生检查。
+2. 修复 A1（防缩水）：`cleaning.py` / `financials_cleaning.py` 的 `find_latest_*` 与其余批次比覆盖（行数变少 / 起始更晚 / 结束更早任一即判缩水）→ 默认 `CleaningError`，`allow_shrink=True` 放行并打警告；`build_database.py` 新增 `--allow-shrink`。
+3. 修复 B1（口径防护）：`schema.sql` 增加 `DROP VIEW IF EXISTS` + 5 个视图 `v_prices_{none,qfq}` / `v_financials_{annual,quarter,ttm}`；`tests/test_database.py` 加视图一致性与二次重建测试；`tests/test_sql_queries.py` 加 lint（裸查 `prices` 必须带 `adjust`、裸查 `financials` 必须带 `period_type`，走视图免过滤）；`docs/data_dictionary.md` v1.3。
+4. 改写旧用例：`test_find_latest_snapshots_picks_latest` 原场景是"更新的批次更小"（正是本次要堵的行为），反转为"覆盖不缩水时取最新"，另新增行数缩水 / 跨度缩水 / 放行用例。
+
+**关键决策**
+
+| 决策 | 结论 | 理由 |
+|---|---|---|
+| 缩水判定 | 行数、起始、结束任一维度退化即报错 | 任何维度的覆盖缩水都可能让 `--reset` 后数据库变相丢历史；`--allow-shrink` 留逃生口 |
+| 口径防护 | 只读视图 + lint 测试双保险 | 视图给下游顺手的正确入口，lint 防命名 SQL 回归；与「查询铁律」文档约定互为执行层 |
+| 低优先级项 | 7 项卫生小修推迟 | 用户明确要求攒到项目结束前统一改，避免琐碎改动干扰主线 |
+
+**遇到的问题与处理**：① 旧测试 `test_find_latest_snapshots_picks_latest` 断言"最新批次即使更小也被选中"，与防缩水直接冲突 → 按新语义改写；② `schema.sql` 必须先 `DROP VIEW IF EXISTS` 再重建，否则 `init_db(reset=True)` 第二次执行 `CREATE VIEW` 报 already exists → 测试 `test_init_db_reset_twice_recreates_views` 锁住该行为。
+
+**验收结果**
+
+- `pytest` → **193 passed, 1 skipped**（新增 6 项：缩水报行数/跨度、财报缩水、视图过滤、视图二次重建、SQL 口径 lint）
+- `build_database.py --reset` → `companies=2 prices=4844 financials=138 trade_calendar=8797`，**与审计基线完全一致**（没改坏）
+- 重建后视图实测：`v_prices_{none,qfq}` 各 2422 行、`v_financials_{annual,quarter,ttm}` 为 14/62/62，与基表显式过滤计数一致
+
+**下次注意**
+
+1. 重抓数据后 `build_database.py` 若报「快照覆盖缩水」，先确认是不是误用短窗口（如 `--years 1`）；真要覆盖才加 `--allow-shrink`，并意识到历史数据已被替换。
+2. 裸查 `prices` 必须带 `adjust`、裸查 `financials` 必须带 `period_type`，或直接走 `v_*` 视图——lint 测试会拦。
+3. GitHub push 仍未打通：在自己终端配好凭据后执行 `git push`（远程 `z20249/equity-business-analytics`）。
+4. **留到项目结束前统一处理的低优先级清单**：README「数据源决策」表「财务数据 待接入」陈旧行（约 29 行）；`requirements.txt` 头注释称 pip freeze 生成（实为手工挑选）；`financials_cleaning.py` 死代码 `gross_profit_cum`；`trade_calendar` 只存 `is_open=1` 与 schema 两态注释不符（改名或补注释）；`compute_financial_metrics` 余额 `setdefault` 取首行可加一致性断言。
+
 ## 实施进度
 
 - [x] 第 0 阶段：环境准备（Python / Git / VS Code / 虚拟环境 / 依赖 / 仓库）

@@ -238,14 +238,16 @@ def write_snapshot(root: Path, symbol: str, adjust: str, batch: str, fetched_at:
         "csv_file": csv_path.name,
         "sha256": sha,
         "row_count": len(frame),
+        "actual_first_date": str(frame["date"].min()),
+        "actual_last_date": str(frame["date"].max()),
     }
     (folder / f"{symbol}_{adjust}_{batch}.meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
     return csv_path
 
 
 def test_find_latest_snapshots_picks_latest_and_parses_batch(tmp_path: Path):
-    old = make_raw()
-    new = make_raw().head(2)
+    old = make_raw().head(2)  # 旧行情批次：覆盖较窄
+    new = make_raw()          # 新批次：覆盖不变或更宽，按 fetched_at 取新
     write_snapshot(tmp_path, "600519", "none", "20261215T100000", "2026-12-15T10:00:00+08:00", old)
     write_snapshot(tmp_path, "600519", "none", "20261217T150614", "2026-12-17T15:06:17+08:00", new)
     write_snapshot(tmp_path, "600519", "qfq", "20261217T150614", "2026-12-17T15:06:18+08:00", old)
@@ -253,8 +255,54 @@ def test_find_latest_snapshots_picks_latest_and_parses_batch(tmp_path: Path):
     snaps = cl.find_latest_snapshots(tmp_path, "600519")
     assert set(snaps) == {"none", "qfq"}
     assert snaps["none"]["batch"] == "20261217T150614"
-    assert snaps["none"]["meta"]["row_count"] == 2
+    assert snaps["none"]["meta"]["row_count"] == 4
     assert snaps["qfq"]["batch"] == "20261217T150614"
+
+
+def test_find_latest_snapshots_shrink_in_rows_raises_unless_allowed(tmp_path: Path):
+    """最新批次行数比旧批次少（短窗口重抓）→ 默认报错；allow_shrink=True 才放行。"""
+    wide = make_raw()          # 4 行，2024-01-02 ~ 2024-01-05
+    narrow = make_raw().head(2)  # 2 行，2024-01-02 ~ 2024-01-03
+    write_snapshot(tmp_path, "600519", "none", "20261215T100000", "2026-12-15T10:00:00+08:00", wide)
+    write_snapshot(tmp_path, "600519", "none", "20261217T150614", "2026-12-17T15:06:17+08:00", narrow)
+
+    with pytest.raises(cl.CleaningError, match="覆盖缩水"):
+        cl.find_latest_snapshots(tmp_path, "600519")
+
+    snaps = cl.find_latest_snapshots(tmp_path, "600519", allow_shrink=True)
+    assert snaps["none"]["batch"] == "20261217T150614"
+    assert snaps["none"]["meta"]["row_count"] == 2
+
+
+def test_find_latest_snapshots_shrink_in_span_raises(tmp_path: Path):
+    """行数相同但日期跨度变窄（起始更晚、结束更早）→ 同样判缩水。"""
+
+    def frame_with_dates(dates: list[str]) -> pd.DataFrame:
+        n = len(dates)
+        return pd.DataFrame(
+            {
+                "date": dates,
+                "open": [100.0] * n,
+                "high": [102.0] * n,
+                "low": [99.0] * n,
+                "close": [101.0] * n,
+                "volume": [10000.0] * n,
+                "amount": [1_000_000.0] * n,
+                "outstanding_share": [1_250_000_000.0] * n,
+                "turnover": [0.001] * n,
+            }
+        )
+
+    wide_span = frame_with_dates(["2024-01-02", "2024-01-05"])    # 2 行，2024-01-02 ~ 2024-01-05
+    narrow_span = frame_with_dates(["2024-01-03", "2024-01-04"])  # 2 行，2024-01-03 ~ 2024-01-04
+    write_snapshot(tmp_path, "600519", "none", "20261215T100000", "2026-12-15T10:00:00+08:00", wide_span)
+    write_snapshot(tmp_path, "600519", "none", "20261217T150614", "2026-12-17T15:06:17+08:00", narrow_span)
+
+    with pytest.raises(cl.CleaningError, match="覆盖缩水"):
+        cl.find_latest_snapshots(tmp_path, "600519")
+
+    snaps = cl.find_latest_snapshots(tmp_path, "600519", allow_shrink=True)
+    assert snaps["none"]["batch"] == "20261217T150614"
 
 
 def test_find_latest_snapshots_tampered_file_raises(tmp_path: Path):

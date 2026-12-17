@@ -171,6 +171,7 @@ ImportError: DLL load failed while importing _wrapper: 应用程序控制策略�
 | 2026-12-17 | 1.0 | 初版：确定新浪 `stock_zh_a_daily` 为行情主路径，登记 9 个原始字段、复权口径、meta 字段、校验规则与本次质量结论 |
 | 2026-12-17 | 1.1 | 补入五粮液 000858 快照与校验结论；新增第 7 节：清洗规则、processed 文件规范、SQLite 表结构、可重复初始化与 11 条 SQL 核对结果 |
 | 2026-12-17 | 1.2 | 新增第 8 节：财务数据（新浪三大报表快照、字段映射、annual/quarter=单季/ttm 口径、清洗闸门与入库）；`financials` 表增加 `source_batch` 列并填充 138 行；指标口径另见 `docs/metric_definitions.md` |
+| 2026-12-17 | 1.3 | 审计修复：① 快照选择增加覆盖防缩水（最新批次行数变少/跨度变窄默认报错，`--allow-shrink` 显式放行）；② `schema.sql` 新增 5 个口径只读视图（`v_prices_*` / `v_financials_*`）防 ad-hoc SQL 混口径 |
 
 ## 7. 清洗与入库（第 2 周）
 
@@ -196,6 +197,8 @@ ImportError: DLL load failed while importing _wrapper: 应用程序控制策略�
 **processed 输出**：`data/processed/<代码>/<代码>_<复权>_clean_<批次>.csv`（`utf-8-sig`，**不入 Git**），列顺序固定：
 `symbol, trade_date, adjust, open, high, low, close, volume, amount, outstanding_share, turnover, source_batch`。
 读取 raw 前先由 `find_latest_snapshots` 取每只股票每个口径**最新**的快照并校验 **sha256**，不一致直接报错。
+**覆盖防缩水**：最新批次相对任一旧批次行数变少或日期跨度变窄时默认报错（防误用短窗口重抓覆盖长历史），
+确认要使用缩水批次时显式传 `--allow-shrink`（`build_database.py`）放行并打警告。
 
 ### 7.2 SQLite 表结构（`database/schema.sql`，`database/equity.db` 不入 Git）
 
@@ -206,6 +209,16 @@ ImportError: DLL load failed while importing _wrapper: 应用程序控制策略�
 | `financials` | `(symbol, report_period, period_type, statement_scope)` | `period_type`(annual/quarter=单季/ttm)、`statement_scope`(consolidated/parent)、`currency`/`unit`(默认 CNY/yuan)、`revenue/gross_profit/net_profit/net_profit_attributable/total_assets/total_liabilities/total_equity/equity_attributable/operating_cash_flow`、`source/source_version/fetched_at/source_batch` | 财务宽表，金额统一「元」；第 2 周建空表，**第 3 周已由新浪三大报表填充 138 行**（见第 8 节） |
 | `trade_calendar` | `cal_date` | `is_open`(0/1) | 交易日历（8797 个交易日，1990-12-19 ~ 2026-12-31）；支撑缺失交易日检测、第 4 周年化因子 |
 | `schema_meta` | `key` | `value` | 构建元数据：`schema_version`、`built_at`、`snapshot_batches`、`prices_rows`、`calendar_days` 等 |
+
+**口径只读视图**（`schema.sql` 同时创建，防止 ad-hoc SQL 混口径）：
+同一交易日 `prices` 有 `none`/`qfq` 两行（价格不同），同一报告期 `financials` 有
+`annual`/`quarter`（单季）/`ttm` 三行（含义不同），裸查基表不带口径过滤会静默混口径。
+下游查询优先走视图；裸查基表必须显式 `WHERE adjust` / `WHERE period_type`（测试里有 lint 强制）。
+
+| 视图 | 过滤条件 |
+|---|---|
+| `v_prices_none` / `v_prices_qfq` | `prices.adjust = 'none'` / `'qfq'` |
+| `v_financials_annual` / `v_financials_quarter` / `v_financials_ttm` | `financials.period_type = 'annual'` / `'quarter'` / `'ttm'` |
 
 **一键重建**：`python scripts/build_database.py --reset`（清洗 raw → 写 processed CSV → `DROP+CREATE` 建表 → 加载 → 打印摘要）；
 `--no-reset` 保留其他数据、按标的删除旧行情后重载。交易日历优先在线取新浪，失败退回缓存 `data/processed/trade_calendar.csv`。

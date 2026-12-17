@@ -269,6 +269,8 @@ def write_fin_snapshot(root: Path, symbol: str, statement_code: str, batch: str,
         "csv_file": csv_path.name,
         "sha256": sha,
         "row_count": len(frame),
+        "report_date_min": str(frame["报告日"].min()),
+        "report_date_max": str(frame["报告日"].max()),
     }
     (folder / f"{symbol}_{statement_code}_{batch}.meta.json").write_text(
         json.dumps(meta, ensure_ascii=False), encoding="utf-8"
@@ -296,6 +298,22 @@ def test_find_latest_financial_snapshots_picks_latest(tmp_path: Path):
     assert set(snaps) == {"income", "balance", "cashflow"}
     assert snaps["income"]["batch"] == "20261217T153959"
     assert len(pd.read_csv(snaps["income"]["csv_path"], encoding="utf-8-sig")) == len(inc)
+
+
+def test_find_latest_financial_snapshots_shrink_raises_unless_allowed(tmp_path: Path):
+    """某张报表最新批次行数变少（短窗口重抓）→ 默认报错；allow_shrink=True 才放行。"""
+    inc, bal, cfs = make_statements()
+    write_fin_snapshot(tmp_path, "600519", "income", "20261201T000000", "2026-12-01T00:00:00+08:00", inc)
+    write_fin_snapshot(tmp_path, "600519", "income", "20261217T153959", "2026-12-17T15:39:59+08:00", inc.head(3))
+    write_fin_snapshot(tmp_path, "600519", "balance", "20261217T153959", "2026-12-17T15:39:59+08:00", bal)
+    write_fin_snapshot(tmp_path, "600519", "cashflow", "20261217T153959", "2026-12-17T15:39:59+08:00", cfs)
+
+    with pytest.raises(fc.FinancialsCleaningError, match="覆盖缩水"):
+        fc.find_latest_financial_snapshots(tmp_path, "600519")
+
+    snaps = fc.find_latest_financial_snapshots(tmp_path, "600519", allow_shrink=True)
+    assert snaps["income"]["batch"] == "20261217T153959"
+    assert snaps["income"]["meta"]["row_count"] == 3
 
 
 def test_find_latest_financial_snapshots_missing_or_tampered(tmp_path: Path):

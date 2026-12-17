@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from pathlib import Path
 
@@ -241,3 +242,20 @@ def test_data_coverage(seeded):
         assert row.first_date == DATES[0].strftime("%Y-%m-%d")
         assert row.last_date == DATES[-1].strftime("%Y-%m-%d")
         assert row.source_batch == "TESTBATCH"
+
+
+# ---------------------------------------------------------------- 口径防混用 lint
+
+
+def test_named_sql_never_mixes_price_or_financial_dimensions():
+    """裸查 prices 必须带 adjust、裸查 financials 必须带 period_type；引用 v_* 视图免过滤。
+
+    背景：同一交易日 prices 有 none/qfq 两行、同一报告期 financials 有
+    annual/quarter/ttm 三行，不带口径过滤的聚合会静默混口径。
+    """
+    for name, sql in QUERIES.items():
+        text = sql.lower()
+        if re.search(r"from\s+prices\b", text) and "adjust" not in text:
+            pytest.fail(f"命名查询 {name} 裸查 prices 但未过滤 adjust（或改用 v_prices_* 视图）")
+        if re.search(r"from\s+financials\b", text) and "period_type" not in text:
+            pytest.fail(f"命名查询 {name} 裸查 financials 但未过滤 period_type（或改用 v_financials_* 视图）")
