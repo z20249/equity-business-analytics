@@ -16,11 +16,22 @@
 
 ## 数据源决策
 
-原计划是「先用 yfinance 跑通一家海外上市公司，再增加 AkShare 作为 A 股适配器」。实际选择 A 股标的后，节奏调整为：
+原计划是「先用 yfinance 跑通一家海外上市公司，再增加 AkShare 作为 A 股适配器」。实际选择 A 股标的后，经第 1 周实测（2026-12-17）调整为：
 
-- **行情数据**：yfinance 可获取 A 股日线（`600519.SS`），但**当前本机配置下被 Yahoo 持续限流**（详见「已知环境问题」），第 1 周大概率需要改用 AkShare；
-- **财务数据**：yfinance 对 A 股财报字段缺失严重、口径不一致，**第 2–3 周需提前引入 AkShare** 取财报，不能等到原计划的「跑通海外公司之后」；
-- 原始数据一律保留快照，记录来源、抓取时间与字段口径，不静默填充缺失值。
+| 需求 | 数据源 | 状态 |
+|---|---|---|
+| 行情日线（不复权/前复权/后复权） | AkShare `stock_zh_a_daily`（新浪财经） | **采用**，已抓取贵州茅台 5 年日线并校验通过 |
+| 交易日历 | AkShare `tool_trade_date_hist_sina` | **采用**，用于区分"长假缺口"与"真实缺失" |
+| 行情（备选） | AkShare `stock_zh_a_hist`（东方财富） | 本机出口请求一次后持续被限流断连，暂不作主路径 |
+| yfinance | — | Yahoo 持续 `429`，不用 |
+| 财务数据 | AkShare（待第 2–3 周接入） | 待接入 |
+
+| 排除项 | 原因 |
+|---|---|
+| yfinance | `curl_cffi` 扩展被系统策略拦截后持续限流，返回 `YFRateLimitError` / HTTP 429 |
+| 东财 `stock_zh_a_hist` | 首次可成功，后续请求被远端断连（`ProxyError`），无法支撑"脚本可重复运行" |
+
+原始数据一律保留带时间戳的快照，记录来源、接口、抓取时间、sha256，不静默填充缺失值。字段口径见 [docs/data_dictionary.md](docs/data_dictionary.md)。
 
 ## 技术栈
 
@@ -30,7 +41,7 @@
 | 版本管理 | Git + GitHub |
 | 数据处理 | Python 3.12、pandas、NumPy |
 | 数据库 | SQLite、SQLAlchemy 2.0 |
-| 行情数据 | yfinance（行情）；AkShare（财报，待接入） |
+| 行情数据 | AkShare 1.17.94（新浪日线 + 交易日历）；yfinance 仅保留依赖不启用 |
 | 可视化 | Plotly |
 | Web | Streamlit |
 | 测试 | pytest |
@@ -91,6 +102,13 @@ ImportError: DLL load failed while importing _cache_key_cy: 应用程序控制�
 SQLAlchemy 2.1 已移除 `DISABLE_SQLALCHEMY_CEXT` 开关，且无纯 Python 回退路径（同目录的 `_cache_key_cy.py` 是 Cython 源码，不是可用的纯 Python 实现）。
 **解决方案**：锁定 `SQLAlchemy==2.0.59`，该版本不含此扩展，已验证 SQLite 读写正常。
 
+### 版本锁定一览
+
+| 包 | 锁定版本 | 原因 |
+|---|---|---|
+| `SQLAlchemy` | `2.0.59` | 2.1.x 的 `sqlalchemy/sql/_cache_key_cy.pyd` 被拦截，无法导入 |
+| `akshare` | `1.17.94` | `1.17.95` 起依赖 `curl_cffi`，其 `_wrapper.pyd` 被拦截，`import akshare` 直接失败；`1.17.94` 是最后一个不依赖 `curl_cffi` 的版本 |
+
 ### yfinance 限流
 
 `curl_cffi` 的 C 扩展被拦截后，yfinance 退化为普通 requests，Yahoo 返回：
@@ -101,13 +119,11 @@ YFRateLimitError: Too Many Requests. Rate limited. Try after a while.
 
 连续重试 3 次（间隔 8 秒）仍全部失败。**这不是偶发抖动，是当前配置的稳定状态。**
 
-第 1 周抓行情数据前必须先解决，可选方案（按推荐顺序）：
+本项目已改用 AkShare 新浪接口（见 `docs/data_dictionary.md`），**不要**为了用 yfinance 而去解除 `curl_cffi` 的拦截。
 
-1. **改用 AkShare 取 A 股行情**——AkShare 的 A 股数据来自国内公开接口，不走 Yahoo，无此问题，且本项目本来就计划在第 2–3 周引入 AkShare；
-2. 等待更长时间后重试 yfinance，同时实现重试退避与本地缓存；
-3. 申请带 API Key 的数据源（如 Tushare），稳定性最好但需注册。
+### 东方财富接口限流
 
-**不要**为了用 yfinance 而去解除 `curl_cffi` 的拦截。
+AkShare `stock_zh_a_hist`（东方财富 `push2his.eastmoney.com`）在本机代理出口下正常请求 **1 次后即被断连**（`ProxyError: Remote end disconnected`），重试 3 次仍失败，故不作主路径。仅当后续需要其「含当日 K 线」特性时再评估。
 
 ### pandas 3.x
 
@@ -115,21 +131,57 @@ YFRateLimitError: Too Many Requests. Rate limited. Try after a while.
 
 ## 目录结构
 
-第 0 阶段只建立最小可运行结构，功能增加后再拆分模块。
-
 ```text
 equity-business-analytics/
 ├─ README.md
 ├─ requirements.txt
+├─ pytest.ini
 ├─ .gitignore
 ├─ .env.example
-└─ .venv/                # 不提交
+├─ config/                     # 第 2 周起
+├─ scripts/
+│  └─ fetch_market_data.py     # 第 1 周：抓取原始快照 + 调校验 + 出报告
+├─ src/
+│  └─ data/
+│     ├─ market_provider.py    # AkShare 新浪日线/交易日历适配，失败重试、不造假数据
+│     └─ validation.py         # 行情只读校验（含交易日历判定）
+├─ tests/
+│  ├─ test_market_provider.py  # 离线单测（假 akshare）
+│  ├─ test_validation.py       # 离线单测（合成数据）
+│  └─ test_integration_akshare.py  # 真实网络测试，默认跳过
+├─ docs/
+│  └─ data_dictionary.md       # 数据字典（字段/单位/频率/来源/口径/校验结论）
+├─ reports/
+│  └─ validation/              # 校验报告 md + json（入 Git）
+├─ data/                       # 不入 Git
+│  ├─ raw/600519/              # 带时间戳的原始快照 CSV + meta.json
+│  └─ sample/                  # 公开演示数据（确认许可后才放）
+└─ .venv/                      # 不提交
 ```
+
+## 第 1 周：获取行情数据
+
+```powershell
+# 抓取贵州茅台近 5 年日线（不复权 + 前复权各一份快照），并自动校验
+.\.venv\Scripts\python.exe scripts\fetch_market_data.py --symbol 600519 --years 5
+
+# 运行离线测试（真实网络测试默认跳过）
+.\.venv\Scripts\python.exe -m pytest
+```
+
+产物（批次 `20261217T150614`）：
+
+- `data/raw/600519/600519_none_*.csv` / `.meta.json` —— 不复权原始快照，1211 行，2021-12-17 ~ 2026-12-16
+- `data/raw/600519/600519_qfq_*.csv` / `.meta.json` —— 前复权原始快照，1211 行
+- `reports/validation/600519_*_*.validation.md/.json` —— 只读校验报告
+- `docs/data_dictionary.md` —— 字段、单位、复权口径、meta 字段、校验规则
+
+校验结果：**error = 0，warning = 1**（2026-12-17 为交易日但新浪当日行情未发布，最新到 12-16），无重复日期、无缺失值、无 OHLC 违例；节假日休市缺口已由交易日历确认非缺失。详见数据字典第 4 节。
 
 ## 实施进度
 
 - [x] 第 0 阶段：环境准备（Python / Git / VS Code / 虚拟环境 / 依赖 / 仓库）
-- [ ] 第 1 周：获取行情数据
+- [x] 第 1 周：获取行情数据（AkShare 新浪日线 5 年，不复权 + 前复权快照，只读校验，数据字典）
 - [ ] 第 2 周：清洗、SQLite 和 SQL
 - [ ] 第 3 周：财务指标
 - [ ] 第 4 周：市场表现与风险

@@ -10,3 +10,9 @@ yfinance==1.8.0
 SQLAlchemy==2.0.59
 pytest==9.2.0
 python-dotenv==1.2.4
+
+# 行情数据与交易日历（A 股）
+# 锁定 1.17.94：1.17.95 起依赖 curl_cffi，其 _wrapper.pyd 被本机应用控制策略拦截，
+# 会导致 import akshare 失败；1.17.94 是最后一个不依赖 curl_cffi 的版本。
+# 详见 docs/data_dictionary.md 与 README「已知环境问题」。
+akshare==1.17.94
