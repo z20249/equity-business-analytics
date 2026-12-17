@@ -143,14 +143,20 @@ equity-business-analytics/
 ├─ config/
 │  └─ settings.py              # 路径常量 + 公司主数据（600519 research / 000858 peer）
 ├─ scripts/
-│  ├─ fetch_market_data.py     # 第 1 周：抓原始快照 + 校验
-│  ├─ build_database.py        # 第 2 周：清洗 raw → processed CSV → 重建 SQLite（一键）
-│  └─ verify_sql.py            # 第 2 周：11 条 SQL vs pandas 独立实现逐条核对
+│  ├─ fetch_market_data.py     # 第 1 周：抓行情原始快照 + 只读校验
+│  ├─ fetch_financials.py      # 第 3 周：抓新浪三大报表原始快照（合并报表、累计值）
+│  ├─ build_database.py        # 第 2/3 周：清洗 raw → processed CSV → 重建 SQLite（prices + financials）
+│  ├─ verify_sql.py            # 第 2 周：11 条 SQL vs pandas 独立实现逐条核对
+│  └─ report_financial_metrics.py  # 第 3 周：读库算 9 个财务指标 → 真实数据报告
 ├─ src/
-│  └─ data/
-│     ├─ market_provider.py    # AkShare 新浪日线/交易日历适配，失败重试、不造假数据
-│     ├─ validation.py         # 行情只读校验（含交易日历判定）
-│     └─ cleaning.py           # 第 2 周：确定性清洗（统一日期/代码/类型、去重、不填补）
+│  ├─ data/
+│  │  ├─ market_provider.py    # AkShare 新浪日线/交易日历适配，失败重试、不造假数据
+│  │  ├─ validation.py         # 行情只读校验（含交易日历判定）
+│  │  ├─ cleaning.py           # 第 2 周：行情确定性清洗（统一日期/代码/类型、去重、不填补）
+│  │  ├─ financials_provider.py   # 第 3 周：新浪三大报表适配
+│  │  └─ financials_cleaning.py   # 第 3 周：财报清洗（映射、累计→单季差分、TTM、配平闸门）
+│  └─ analysis/
+│     └─ financial_metrics.py  # 第 3 周：9 个财务指标纯函数 + 表级 compute_financial_metrics
 ├─ database/
 │  ├─ schema.sql               # 5 张表：companies / prices / financials / trade_calendar / schema_meta
 │  ├─ db.py                    # 连接、init_db(reset)、批量加载、query_df、命名 SQL 解析
@@ -158,19 +164,21 @@ equity-business-analytics/
 │  │  └─ week2_practice.sql    # 11 条练习 SQL（-- name: 分隔）
 │  └─ equity.db                # 生成物，不入 Git
 ├─ tests/
-│  ├─ test_market_provider.py / test_validation.py   # 第 1 周离线单测
-│  ├─ test_cleaning.py         # 第 2 周：清洗规则
-│  ├─ test_database.py         # 第 2 周：建表 / 约束 / 可重复初始化
-│  ├─ test_sql_queries.py      # 第 2 周：内存合成库验证每条 SQL 语义
+│  ├─ test_market_provider.py / test_validation.py      # 第 1 周离线单测
+│  ├─ test_cleaning.py / test_database.py / test_sql_queries.py   # 第 2 周
+│  ├─ test_financials_provider.py / test_financials_cleaning.py / test_financial_metrics.py  # 第 3 周
 │  └─ test_integration_akshare.py  # 真实网络测试，默认跳过
 ├─ docs/
-│  └─ data_dictionary.md       # 数据字典（字段/单位/复权/校验/清洗/表结构/SQL 核对）
+│  ├─ data_dictionary.md       # 数据字典（行情 + 清洗 + 表结构 + 财务数据）
+│  └─ metric_definitions.md    # 第 3 周：财务指标公式、单位、期间、来源、限制、原因码
 ├─ reports/
 │  ├─ validation/              # 行情校验报告（入 Git）
-│  └─ sql_checks/              # SQL vs pandas 核对报告（入 Git）
+│  ├─ sql_checks/              # SQL vs pandas 核对报告（入 Git）
+│  └─ financial_metrics/       # 财务指标真实数据报告（入 Git）
 ├─ data/                       # 不入 Git
-│  ├─ raw/<代码>/              # 带时间戳的原始快照 CSV + meta.json
-│  ├─ processed/<代码>/        # 清洗后的标准长表 CSV + trade_calendar.csv
+│  ├─ raw/<代码>/              # 行情快照 CSV + meta.json
+│  ├─ raw/financials/<代码>/   # 财报三大报表快照 CSV + meta.json
+│  ├─ processed/<代码>/        # 清洗后的标准长表 CSV（行情 + 财报）+ trade_calendar.csv
 │  └─ sample/                  # 公开演示数据（确认许可后才放）
 └─ .venv/                      # 不提交
 ```
@@ -323,12 +331,87 @@ $env:RUN_NETWORK_TESTS = "1"; .\.venv\Scripts\python.exe -m pytest tests\test_in
 8. 第 4 周年化因子可用 `trade_calendar` 统计：数据里 2025 年 243 个交易日、2022–2024 年各 242 个，口径要写清（例如用 242 或滚动窗口均值）。
 9. 本机 `find` 命令在 Git Bash 下不可靠（会走到 Windows `find.exe`），列文件用 Glob 工具或 Python `Path.glob`。
 
+### 2026-12-17｜第 3 周：财务指标（已完成，代码提交 `e09aa4a`）
+
+**目标**：实现毛利率、净利率、ROE、资产负债率、总资产周转率、营收同比、净利润同比、经营现金流净额、经营现金流/净利润 9 个指标；区分年度/季度/TTM，明确合并/母公司报表，统一单位，处理零分母、负值和缺失，平均余额不得随意用期末余额替代；每个指标写公式、单位、来源、限制，并用 pytest 测试。
+
+**完成步骤**
+
+1. 探查财务数据源：实测新浪三大报表 `ak.stock_financial_report_sina`（利润表/资产负债表/现金流量表）可用且快（1–5 秒），`类型` 列全为「合并期末」，**仅合并报表、累计值、单位元**；东财/ yfinance 不作选型。
+2. 写 `src/data/financials_provider.py` + `scripts/fetch_financials.py`：两只股票 × 3 张表原样落快照 `data/raw/financials/<代码>/<代码>_{income,balance,cashflow}_<批次>.csv` + `.meta.json`（sha256/来源/接口/抓取时间/行数/dtypes），批次 `20261217T153959`。
+3. 写 `src/data/financials_cleaning.py`：字段映射（营业收入/营业成本/净利润/归母净利润/资产总计/负债合计/所有者权益合计/归母权益/经营现金流净额）、累计→单季差分、TTM = 本季累计 + 上年年报 − 上年同季累计、合并报表/季末/重复/非数字校验、资产负债表配平闸门（只对输出区间强制，区间前仅计数）。
+4. 扩展 `database/schema.sql`（financials 口径注释 + 新增 `source_batch` 列）、`database/db.py`（`insert_financials` / `replace_financials_for_symbol`）、`scripts/build_database.py`（`--reset` 一并清洗并加载 financials；`--financials-start` 默认 2019-01-01；`--no-reset` 按标的替换）。
+5. 写 `src/analysis/financial_metrics.py`：9 个指标纯函数（返回 `float | None`）+ 表级 `compute_financial_metrics()`（按 symbol 分组；期初余额与去年同期从同表查找；`notes` 输出 `指标:原因码`）。
+6. 写 `scripts/report_financial_metrics.py`：读库计算并输出 `reports/financial_metrics/financial_metrics.md`（年度指标表、最新 TTM、最近 4 个单季、手工核对样例、空值核对）。
+7. 写 `docs/metric_definitions.md`：共同口径、9 个指标的公式/单位/期间/来源/限制、原因码、真实数据演算例、已知限制。
+8. 写 `tests/test_financials_provider.py`、`test_financials_cleaning.py`、`test_financial_metrics.py`；全量 `pytest` → 186 passed, 1 skipped。
+9. 实跑：`build_database.py --reset` 连跑两次行数/摘要一致；`report_financial_metrics.py` 生成真实报告（138 行指标，18 行因 2018 基期不在表内留空）；更新数据字典 v1.2、README，提交。
+
+**关键决策**
+
+| 决策 | 结论 | 理由 |
+|---|---|---|
+| 财报数据源 | 新浪三大报表 `stock_financial_report_sina`（仅合并报表、累计值、单位元） | 实测稳定快速、无 Key；东财接口有限流前科；yfinance 对 A 股财报不可用；新浪 `类型` 列可确认合并范围 |
+| 落盘与入库 | 快照 CSV+meta(sha256) → processed CSV → 并入 `build_database.py --reset` 加载 financials | 与行情同一套「raw → processed → SQLite」可审计流水线；一条命令全量重建仍成立 |
+| 期间口径 | `annual`=年报累计；`quarter`=**单季度**（累计差分）；`ttm`=**滚动 4 季**；输出自 2019-01-01（annual 7 + quarter 31 + ttm 31 = 69 行/股，两只 138 行） | 新浪原始是累计值，直接当季度用会错；差分与 TTM 公式可手算复核；2019 起让 2020 同比/平均余额有基期，更早原始数据仍用于 TTM 计算 |
+| 利润/权益口径 | ROE 与净利润同比用**归母**；净利率、经营现金流/净利润用**合并净利润**；毛利率 =（营业收入 − 营业成本）/ 营业收入 | ROE 通行口径是归母净利润/平均归母权益；经营现金流不归属少数股东，对合并净利润；用「营业收入」不用「营业总收入」（茅台 2025 年总营收 1720.54 亿 vs 营业收入 1688.38 亿，差额是财务公司利息收入等） |
+| 单位与展示 | 比率一律**小数**（0.9118 = 91.18%），经营现金流为元原值；报告显示亿元/百分比 | 与 `turnover` 小数口径一致，避免「% vs 小数」混用 |
+| 边界处理 | 分母 ≤ 0 / 缺失 / 非有限 → `None` + 原因码；分子为负照常算；平均余额 =（期初 + 期末）÷ 2，**期初缺失 → None 绝不退化**；单季不年化 | 满足计划书「处理零分母、负值和缺失；平均余额不能随意用期末替代」；空值可解释（`notes`），不伪装成 0 |
+| 交付物 | 纯函数 + 表级函数 + CLI 报告 + 口径文档 + 3 个测试文件 | 指标可被第 5 周同行对比 / 第 6 周 Streamlit 复用；口径有文档、结果有报告、行为有测试 |
+
+**遇到的问题与处理**
+
+| 问题 | 现象 / 定位 | 处理 | 教训 |
+|---|---|---|---|
+| 历史财报资产负债表不平 | 建库首次失败：`资产负债表不平` 共 1 期（差额约 1042 万元） | 排查是不在输出区间的 2001-06-30 旧数据；配平闸门改为只对 `report_period >= start_date` 强制，区间前不平仅计数 `pre_start_imbalance_periods` | 校验闸门作用域要与输出口径一致；历史旧数据不一棍子打死，但也不悄悄放过，要留痕 |
+| Q2 单季 ROE/周转率为空（真实 bug） | 报告里 2026-06-30 等所有 6 月末单季 ROE 显示 `—`，`notes` 为 `missing_beginning_equity` | `_beginning_period` 用 `Timestamp - DateOffset(months=3)`，6 月 30 日得到 3 月 30 日而非 3 月 31 日；改为 `_previous_quarter_end` 按季度末显式取 3/6/9/12 月末；含空指标行数 32 → 18 | 季末日期别用"减几个月"；要显式定位上一季度末，并补 Q2 回归测试 |
+| financials 缺少批次追溯列 | 测试发现清洗输出里没有 `source_batch` | 给 `financials` 表新增 `source_batch` 列（可空），纳入清洗输出与 `FINANCIAL_COLUMNS`，与 `prices.source_batch` 对齐 | 审计字段两表要一致；schema 变更后必须重跑 `--reset` 重建 |
+| TTM 依赖关系写错测试断言 | 单测断言"删掉 2019Q1 利润表 → 2019-06-30 TTM 为空"，实际返回 370 | 推导公式：TTM = H1 2019 + FY2018 − H1 2018，**不依赖 Q1**；单季差分才依赖 Q1；修正断言并保留"Q2 单季缺失"断言 | 写测试先推导公式依赖，别凭直觉断言 |
+| 极端输入可能返回 inf | 1e300 ÷ 1e-300 这类组合会让比率溢出 | `_ratio_value` / `yoy_growth` 增加 `math.isfinite` 判断，非有限返回 None | 「不返回 inf」要显式守卫，不能只靠分母非零 |
+
+**验收结果**
+
+- 财报原始快照（不入 Git）：`data/raw/financials/{600519,000858}/` 各 3 张表，批次 `20261217T153959`；600519 利润表/资产负债表 104 行、现金流量表 100 行；000858 为 112/112/104 行；历史覆盖 1995/1998 起 ~ 2026-09-30
+- `financials` 表：**138 行** = 2 股 × 69（annual 7 + quarter 31 + ttm 31），2019-03-31 ~ 2026-09-30，全部 `consolidated`，`source_batch` 均为 `20261217T153959`；`--reset` 连跑两次行数与摘要一致（138 行、SUM(revenue)=8,848,809,725,199.88、SUM(归母净利)=3,940,948,736,949.63）
+- 数值核对：600519 2025 年营收 1688.38 亿 = 四单季之和（506.01 + 387.88 + 390.64 + 403.84）；TTM 2026-09-30：600519 营收 1713.55 亿、归母 821.61 亿；000858 营收 427.49 亿、归母 121.90 亿；6 月末单季 ROE/周转率已恢复正常（Q2 bug 修复验证）
+- 指标报告 `reports/financial_metrics/financial_metrics.md`：138 行指标，含空指标 18 行（全部为 2019 年缺 2018 基期：`missing_beginning_assets` ×28、`missing_beginning_equity` ×28、`missing_prior_period` ×36），其余行全有值；手工核对 600519 2025 年度：毛利率 0.911796、ROE 0.344620、营收同比 -0.012060、经营现金流/净利润 0.721158、资产负债率 0.164154、总资产周转率 0.560199、净利润同比 -0.045323 —— 与手算全部一致
+- 测试：`pytest` → **186 passed, 1 skipped**
+- 提交：`e09aa4a Add financial statements ingestion, financials loading and metric calculations (week 3)`
+
+**复现命令**（项目根目录，PowerShell）
+
+```powershell
+# 抓财报三大报表原始快照（新浪，合并报表、累计值）
+.\.venv\Scripts\python.exe scripts\fetch_financials.py
+
+# 一键清洗 + 重建整个库（prices + financials，可重复执行）
+.\.venv\Scripts\python.exe scripts\build_database.py --reset
+
+# 计算 9 个指标并生成真实数据报告
+.\.venv\Scripts\python.exe scripts\report_financial_metrics.py
+
+# 全量离线测试
+.\.venv\Scripts\python.exe -m pytest
+```
+
+**下次注意**
+
+1. **`quarter` 是单季度、`ttm` 是滚动 4 季、`annual` 才是年报累计**——写第 5 周同行对比 / 第 6 周图表先看 `period_type`，别把单季营收当年度营收。单季指标不年化，跨期比较用 TTM 或年度。
+2. 口径不可混：ROE、净利润同比用**归母**（`net_profit_attributable`、`equity_attributable`）；净利率、经营现金流/净利润用**合并净利润**（`net_profit`）；毛利率用「营业收入」而非「营业总收入」；比率是小数，展示再 ×100。
+3. 平均余额 =（期初 + 期末）÷ 2：annual→上年末、quarter→上一季末、ttm→上年同季末；**期初缺失就返回 None（看 `notes`），不要为了"有数"改成期末余额**。2019 年是输出第一年、2018 基期不在表内，所以 2019 的 ROE/周转率/同比为空是预期行为；要补就提前 `--financials-start` 或输出 2018 数据。
+4. 财报**只有合并报表，没有母公司报表、没有公告日期**：第 7 周回测/任何事件研究不能把报告期末当信息可得日（前视偏差），要滞后对齐（统一滞后数月或按公告日）。
+5. 所有「空」都先查 `notes` 原因码：`missing_input` / `non_positive_denominator` / `missing_beginning_equity` / `missing_beginning_assets` / `missing_prior_period` / `non_positive_prior` / `non_finite_result`；**0 和空是两回事**。
+6. 新浪财报 `类型` 必须全为合并，出现非合并会报错；`<2019` 的历史旧数据有 1 期资产负债表不平（600519 2001-06-30），仅计数不阻断；若把 `--financials-start` 提前到 2019 之前会触发配平闸门报错，需先人工核查。
+7. 财报快照批次 `20261217T153959` 与行情快照（`150614`/`152008`）独立，`schema_meta.financials_batches` 记录财报批次；`financials.source_batch` 记录行级批次。
+8. `build_database.py --reset` 会重建全部表：本地缺 `data/raw/financials/<代码>/` 快照时该标的会被跳过并提示先跑 `fetch_financials.py`；`financials` 只有 `--no-reset` 时才按标的替换。
+9. 本机教训沿用：季末日期别用 `- DateOffset(months=3)`；pandas 3 的 `DatetimeIndex` 属性返回 ndarray；`find` 命令不可靠——列文件用 Glob 工具或 `Path.glob`。
+
 ## 实施进度
 
 - [x] 第 0 阶段：环境准备（Python / Git / VS Code / 虚拟环境 / 依赖 / 仓库）
 - [x] 第 1 周：获取行情数据（AkShare 新浪日线 5 年，不复权 + 前复权快照，只读校验，数据字典）
 - [x] 第 2 周：清洗、SQLite 和 SQL（cleaning.py → processed CSV → SQLite 5 表 → 11 条 SQL vs pandas 核对一致）
-- [ ] 第 3 周：财务指标
+- [x] 第 3 周：财务指标（新浪三大报表 → financials 138 行 → 9 个指标 + 口径文档 + 真实数据报告 + pytest）
 - [ ] 第 4 周：市场表现与风险
 - [ ] 第 5 周：同行比较和经营报告
 - [ ] 第 6 周：Streamlit 仪表盘
