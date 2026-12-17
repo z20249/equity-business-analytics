@@ -1,25 +1,26 @@
 # 数据字典：A 股行情日线
 
-版本：1.0｜更新日期：2026-12-17｜维护：项目所有者
+版本：1.1｜更新日期：2026-12-17｜维护：项目所有者
 
-本文件记录 `data/raw/` 下行情原始快照的字段含义、单位、频率、来源、抓取时间与质量校验结论。
-**原始快照保留数据源原样（列名、数值不做任何修改），清洗规则见第 2 周。**
+本文件记录 `data/raw/` 下行情原始快照的字段含义、单位、频率、来源、抓取时间与质量校验结论，
+以及第 2 周加入的清洗规则、SQLite 表结构与 SQL 核对结果。
+**原始快照保留数据源原样（列名、数值不做任何修改）；清洗与入库规则见第 7 节。**
 
 ## 1. 数据源与抓取参数
 
 | 项目 | 内容 |
 |---|---|
-| 标的 | 贵州茅台 `600519.SH`（6 位代码 600519，上海证券交易所） |
+| 标的 | 贵州茅台 `600519.SH`（批次 `20261217T150614`）**与** 同行五粮液 `000858.SZ`（批次 `20261217T152008`） |
 | 数据源 | AkShare `1.17.94` → 新浪财经 A 股历史行情接口 `ak.stock_zh_a_daily` |
 | 请求区间 | `20211217` ~ `20261217`（约 5 年，闭区间） |
-| 实际区间 | 2021-12-17 ~ 2026-12-16（1211 个交易日） |
+| 实际区间 | 2021-12-17 ~ 2026-12-16（两只股票各 1211 个交易日） |
 | 频率 | 日线（每个交易日 1 条） |
-| 复权口径 | 本次抓取两份快照：`none`（不复权）与 `qfq`（前复权）；`hfq`（后复权）脚本支持但本次未抓 |
-| 抓取时间 | `2026-12-17T15:06:17+08:00`（北京时间，每次抓取写入各自 meta.json） |
-| 批次号 | `20261217T150614`（同批次的 none/qfq 共用，便于配对） |
+| 复权口径 | 每只股票抓两份快照：`none`（不复权）与 `qfq`（前复权）；`hfq`（后复权）脚本支持但本次未抓 |
+| 抓取时间 | 600519：`2026-12-17T15:06:17+08:00`（none）/ `15:06:18`（qfq）；000858：`2026-12-17T15:20:11+08:00`（none）/ `15:20:12`（qfq），均见各自 meta.json |
+| 批次号 | `20261217T150614`（600519）、`20261217T152008`（000858）；同一标的同批次 none/qfq 共用 |
 | 文件编码 | `utf-8-sig`（带 BOM，Excel 直接打开中文/表头不乱码） |
-| 存储位置 | `data/raw/600519/600519_<复权>_<批次>.csv` + 同名 `.meta.json`（**不入 Git**） |
-| 校验报告 | `reports/validation/600519_<复权>_<批次>.validation.md/.json`（入 Git，作质量留痕） |
+| 存储位置 | `data/raw/<代码>/<代码>_<复权>_<批次>.csv` + 同名 `.meta.json`（**不入 Git**） |
+| 校验报告 | `reports/validation/<代码>_<复权>_<批次>.validation.md/.json`（入 Git，作质量留痕） |
 
 ### 为什么不用原计划的 yfinance / 东财接口
 
@@ -136,7 +137,9 @@ ImportError: DLL load failed while importing _wrapper: 应用程序控制策略�
 
 交易日历来源：`akshare.tool_trade_date_hist_sina`（1990-12-19 ~ 2026-12-31，8797 个交易日）。日历接口失败时校验自动退回自然日间隔启发式，不阻断主流程。
 
-### 本次校验结论（批次 `20261217T150614`，不复权与前复权结果相同）
+### 本次校验结论
+
+**贵州茅台 600519（批次 `20261217T150614`，none/qfq 结果相同）**
 
 - 记录行数：**1211**；实际区间 **2021-12-17 ~ 2026-12-16**；`distinct_dates = 1211`（无重复日期）
 - **error = 0**，warning = 1，info = 0 → 结论：**通过（存在 warning 级提示）**
@@ -144,13 +147,20 @@ ImportError: DLL load failed while importing _wrapper: 应用程序控制策略�
 - 关键统计（`qfq` 快照）：`close` 最小 1168.63、最大 1896.41、首 1772.48、末 1514.02 元；`volume` 最小 1,032,104、最大 19,470,947、均值 3,321,973.33 股；周末行 0；节假日休市缺口 33 处（已由交易日历确认为非交易日，非缺失）
 - 快照 SHA-256：`none` = `ce9ed3dcc770be11677aed7a282717c77a0dd541f28996dce6724d5d800bf4cf`；`qfq` = `f3743d51798a4891cd76b9355ddf65500371076c5d27a552712e8a216dc5940b`
 
+**同行五粮液 000858（批次 `20261217T152008`，none/qfq 结果相同）**
+
+- 记录行数：**1211**；实际区间 **2021-12-17 ~ 2026-12-16**；无重复日期
+- **error = 0**，warning = 1（同样为 `end_truncated`：12-17 当日未发布），节假日缺口 33 处（均为休市）
+- 关键统计（`qfq` 快照）：`close` 最小 68.51、最大 202.60 元
+- 快照 SHA-256：`none` = `59b43a82e312195571721a94a3a3fa3a29f86cfb6ed1041cf9320a4f7c5d2cef`；`qfq` = `7be62377ccce5d399fe3d59659ebd7f70001112cd9f2d93a67a982059fb8eb99`
+
 ## 5. 已知限制与使用注意
 
 1. **时效**：新浪日线在收盘后一段时间才更新当日 K 线（本次 15:06 抓取最新只到 12-16）；T 日盘中/当日收盘后的即时数据不能依赖该接口。
 2. **前复权会重算**：`qfq` 历史价格随分红变化，跨批次不可拼接；收益率计算统一在同一批次内取数。
 3. **单位陷阱**：`volume` 单位是「股」而非「手」；`turnover` 是小数而非百分数；`outstanding_share` 是流通股本而非总股本。与东财或别的数据源交叉时先统一单位。
 4. **数据许可**：行情数据版权归数据提供方（新浪财经/交易所），本项目仅本地学习研究用；原始 CSV 已被 `.gitignore` 排除，不随仓库公开转载，仓库内只保留汇总统计与校验报告。
-5. **覆盖范围**：本周只抓了贵州茅台一只标的；同行五粮液（000858.SZ）按第 5 周需要时用同一脚本补抓，接口与口径完全一致。
+5. **覆盖范围**：行情覆盖贵州茅台 600519 与五粮液 000858 两只 A 股（各 5 年、none/qfq 两种口径）；`financials` 表已建但为空，待第 3 周接入财报。
 6. **北交所**：当前新浪适配器不支持 `BJ` 代码（会明确报错），本项目标的不涉及。
 7. **幸存者偏差**：仅覆盖当前仍上市的公司，第 5 周报告需提示该限制。
 
@@ -159,3 +169,76 @@ ImportError: DLL load failed while importing _wrapper: 应用程序控制策略�
 | 日期 | 版本 | 变更 |
 |---|---|---|
 | 2026-12-17 | 1.0 | 初版：确定新浪 `stock_zh_a_daily` 为行情主路径，登记 9 个原始字段、复权口径、meta 字段、校验规则与本次质量结论 |
+| 2026-12-17 | 1.1 | 补入五粮液 000858 快照与校验结论；新增第 7 节：清洗规则、processed 文件规范、SQLite 表结构、可重复初始化与 11 条 SQL 核对结果 |
+
+## 7. 清洗与入库（第 2 周）
+
+### 7.1 清洗规则（`src/data/cleaning.py`，`clean_prices`）
+
+清洗层只做**确定性转换**，不造数据：同一份 raw 输入两次清洗，结果 DataFrame 与 CSV 字节完全一致。
+
+| 步骤 | 规则 | 违约处理 |
+|---|---|---|
+| 列名 | 新浪英文列原样；东财中文列按 `validation.COLUMN_MAP` 映射 | — |
+| 日期 | 统一 `YYYY-MM-DD` 文本（`trade_date`） | 无法解析 → `CleaningError` |
+| 股票代码 | 统一 6 位纯数字（`symbol`），由 `normalize_symbol` 校验 | 非法代码 → `ValueError` |
+| 价格 | `open/high/low/close` → float64，必须 > 0 | 缺失 / 非数字 / ≤ 0 → 报错 |
+| 成交量 | `volume` → Int64（单位：股），非负 | 缺失 / 非数字 / 负值 / 非整数（容差 1e-3，见下）→ 报错 |
+| 可选列 | `amount`(float, 元)、`outstanding_share`(Int64, 股)、`turnover`(float, 小数)；缺失保留为 NULL | 非数字 / 负值 → 报错；**不填补** |
+| 复权/批次 | 写入 `adjust`、`source_batch` 两列 | — |
+| 去重 | 完全相同的行删除，条数记入 `duplicates_removed` 摘要 | 同一交易日出现**不同数值**多行 → 报错交人工核查，不自动取舍 |
+| 排序 | 按 `trade_date` 升序，index 重置 | — |
+
+> **浮点表示误差**：新浪 `outstanding_share` 以 float 存储，实测出现 `3881445239.9999995`（应为 3,881,445,240 股）。
+> 整数校验对「非整数」判定带 `1e-3` 容差，超过容差才算真非整数（如 100.5）。四舍五入后存为 Int64。
+
+**processed 输出**：`data/processed/<代码>/<代码>_<复权>_clean_<批次>.csv`（`utf-8-sig`，**不入 Git**），列顺序固定：
+`symbol, trade_date, adjust, open, high, low, close, volume, amount, outstanding_share, turnover, source_batch`。
+读取 raw 前先由 `find_latest_snapshots` 取每只股票每个口径**最新**的快照并校验 **sha256**，不一致直接报错。
+
+### 7.2 SQLite 表结构（`database/schema.sql`，`database/equity.db` 不入 Git）
+
+| 表 | 主键 | 字段与约束 | 用途 |
+|---|---|---|---|
+| `companies` | `symbol` | `exchange`(SH/SZ/BJ)、`name`、`role`(research/peer/other)、`currency`、`updated_at`；symbol 必须 6 位数字 | 公司主数据：600519 贵州茅台 research、000858 五粮液 peer |
+| `prices` | `(symbol, trade_date, adjust)` | `open/high/low/close`(>0)、`volume`(≥0, 股)、`amount`(元)、`outstanding_share`(股)、`turnover`(小数)、`source_batch`；外键 → `companies`；索引 `(symbol, adjust, trade_date)` | 行情长表：**不复权与前复权各占一行**，用 `adjust` 区分 |
+| `financials` | `(symbol, report_period, period_type, statement_scope)` | `period_type`(annual/quarter/ttm)、`statement_scope`(consolidated/parent)、`unit`(默认 yuan)、`revenue/gross_profit/net_profit/net_profit_attributable/total_assets/total_liabilities/total_equity/equity_attributable/operating_cash_flow`、`source/source_version/fetched_at` | 财务宽表，金额统一「元」；**第 2 周只建空表（0 行），不放假数据**，第 3 周接财报填充 |
+| `trade_calendar` | `cal_date` | `is_open`(0/1) | 交易日历（8797 个交易日，1990-12-19 ~ 2026-12-31）；支撑缺失交易日检测、第 4 周年化因子 |
+| `schema_meta` | `key` | `value` | 构建元数据：`schema_version`、`built_at`、`snapshot_batches`、`prices_rows`、`calendar_days` 等 |
+
+**一键重建**：`python scripts/build_database.py --reset`（清洗 raw → 写 processed CSV → `DROP+CREATE` 建表 → 加载 → 打印摘要）；
+`--no-reset` 保留其他数据、按标的删除旧行情后重载。交易日历优先在线取新浪，失败退回缓存 `data/processed/trade_calendar.csv`。
+
+**本次构建结果**（2026-12-17，连续两次 `--reset` 行数与内容摘要完全一致，验证可重复初始化）：
+
+- `companies=2`，`prices=4844`（2 只 × 2 口径 × 1211 行；去重 0），`financials=0`，`trade_calendar=8797`
+- 每只股票每口径：1211 行，2021-12-17 ~ 2026-12-16，`distinct_dates=1211`
+- 快照批次：`600519 → 20261217T150614`，`000858 → 20261217T152008`（写入 `prices.source_batch` 与 `schema_meta`）
+
+### 7.3 11 条练习 SQL 与 pandas 核对（`database/queries/week2_practice.sql`）
+
+| # | 查询名 | 内容 | 关键口径 |
+|---|---|---|---|
+| 1 | `latest_30_trading_days` | 每只股票最近 30 个交易日 | `qfq`；`ROW_NUMBER()` 按各股最新交易日回数 |
+| 2 | `monthly_avg_close` | 月均价（均值/最小/最大/交易日数） | `qfq` |
+| 3 | `monthly_volume` | 月成交量、月成交额 | `none`（量额不随复权变） |
+| 4 | `period_high_low` | 区间高低价（2025 年度） | `qfq` |
+| 5 | `yearly_summary` | 年度汇总（交易日数、年均收盘、年度高低、年量额） | `qfq` |
+| 6 | `missing_field_records` | 缺失记录：任一字段 NULL 的行 | 预期 0 行 |
+| 7 | `missing_trading_days` | 缺失交易日：日历是交易日但无行情 | 预期 0 行 |
+| 8 | `duplicate_records` | 重复记录：同 (symbol, trade_date, adjust) 多行 | 预期 0 行（主键已保证） |
+| 9 | `two_company_period_return` | 两家公司 2025 年区间收益 | `qfq`，`(末/初-1)×100` |
+| 10 | `latest_close_by_adjust` | 各复权口径最新收盘价对照 | `qfq` 最新价应 == `none` 最新价 |
+| 11 | `data_coverage` | 覆盖情况：行数、起止日期、去重日期数、批次 | 审计用 |
+
+**核对方式**：`scripts/verify_sql.py` 逐条执行 SQL，并用 pandas **独立实现**同口径计算，按主键对齐逐列比较（rtol=1e-6, atol=1e-6），
+输出报告 `reports/sql_checks/week2_sql_checks.md`（入 Git）。**结果：11 / 11 一致**（含 3 条预期 0 行的质量检查）。
+
+本次样例结果（2025 年度，qfq）：
+
+| 股票 | 首个交易日 | 首日收盘 | 末日收盘 | 交易日数 | 区间收益 |
+|---|---|---|---|---|---|
+| 五粮液 000858 | 2025-01-02 | 123.61 | 102.37 | 243 | **-17.1831%** |
+| 贵州茅台 600519 | 2025-01-02 | 1401.79 | 1345.34 | 243 | **-4.0270%** |
+
+最新收盘价（2026-12-16）：000858 为 76.60 元、600519 为 1514.02 元，`none` 与 `qfq` 一致（验证前复权以最新价为基准）。
