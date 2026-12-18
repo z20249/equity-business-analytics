@@ -17,7 +17,7 @@
    前序数据缺失时，派生值留空（NaN），**不填补**。
 5. 字段映射（原始报表列 -> financials 列）：
    - 利润表：营业收入→revenue；营业成本→operating_cost（用于派生 gross_profit = 营业收入 − 营业成本）；
-     净利润→net_profit；归属于母公司所有者的净利润→net_profit_attributable
+     净利润→net_profit；归属于母公司所有者的净利润→net_profit_attributable；研发费用→r_and_d_expense
    - 资产负债表：资产总计→total_assets；负债合计→total_liabilities；
      所有者权益(或股东权益)合计→total_equity；归属于母公司股东权益合计→equity_attributable
    - 现金流量表：经营活动产生的现金流量净额→operating_cash_flow
@@ -49,6 +49,7 @@ INCOME_FIELDS: dict[str, str] = {
     "operating_cost": "营业成本",
     "net_profit": "净利润",
     "net_profit_attributable": "归属于母公司所有者的净利润",
+    "r_and_d_expense": "研发费用",
 }
 BALANCE_FIELDS: dict[str, str] = {
     "total_assets": "资产总计",
@@ -77,6 +78,7 @@ FINANCIAL_OUTPUT_COLUMNS: list[str] = [
     "total_equity",
     "equity_attributable",
     "operating_cash_flow",
+    "r_and_d_expense",
     "source",
     "source_version",
     "fetched_at",
@@ -238,6 +240,7 @@ def build_financials(
     cost_cum = inc["operating_cost"]
     net_profit_cum = inc["net_profit"]
     np_attr_cum = inc["net_profit_attributable"]
+    rd_cum = inc["r_and_d_expense"]
     ocf_cum = cfs["operating_cash_flow"]
     gross_profit_cum = revenue_cum - cost_cum  # 任一项缺失 -> NaN
 
@@ -252,6 +255,7 @@ def build_financials(
             "net_profit": transform(net_profit_cum),
             "net_profit_attributable": transform(np_attr_cum),
             "operating_cash_flow": transform(ocf_cum),
+            "r_and_d_expense": transform(rd_cum),
         }
 
     frames = []

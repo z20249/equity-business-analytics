@@ -1,0 +1,40 @@
+{
+  "symbol": "002304",
+  "adjust_label": "前复权",
+  "row_count": 1211,
+  "actual_start": "2021-12-20",
+  "actual_end": "2026-12-17",
+  "requested_start": "2021-12-18",
+  "requested_end": "2026-12-18",
+  "issues": [
+    {
+      "code": "end_truncated",
+      "severity": "warning",
+      "message": "请求结束日 2026-12-18 前还有 1 个交易日未出现在数据中（实际最新 2026-12-17；可能为当日行情尚未发布或数据源延迟）",
+      "count": 1,
+      "samples": [
+        "2026-12-18"
+      ]
+    }
+  ],
+  "stats": {
+    "calendar_checked": true,
+    "holiday_gaps": 33,
+    "rows": 1211,
+    "distinct_dates": 1211,
+    "calendar_days": 1824,
+    "weekend_rows": 0,
+    "close_min": 34.01,
+    "close_max": 155.02,
+    "close_first": 142.71,
+    "close_last": 39.38,
+    "volume_min": 1963000.0,
+    "volume_max": 44636709.0,
+    "volume_mean": 5981123.09,
+    "sha256": "bc9bed9f19481e2a20a41937d555efb22cd42f4d6285728d0335f7c237fd189f",
+    "trading_calendar_source": "akshare:tool_trade_date_hist_sina"
+  },
+  "error_count": 0,
+  "warning_count": 1,
+  "verdict": "通过（存在 warning 级提示，请阅读明细）"
+}

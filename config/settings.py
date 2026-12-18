@@ -25,10 +25,13 @@ QUERIES_DIR = DATABASE_DIR / "queries"
 
 SCHEMA_VERSION = "1.0"
 
-# 公司主数据（对应 companies 表；来源：第 0 阶段选定的研究标的与同行）
+# 公司主数据（对应 companies 表；来源：第 0 阶段选定的研究标的与同行，第 5 周扩充可比公司）
 COMPANIES: dict[str, dict[str, str]] = {
     "600519": {"exchange": "SH", "name": "贵州茅台", "role": "research"},
     "000858": {"exchange": "SZ", "name": "五粮液", "role": "peer"},
+    "000568": {"exchange": "SZ", "name": "泸州老窖", "role": "peer"},
+    "600809": {"exchange": "SH", "name": "山西汾酒", "role": "peer"},
+    "002304": {"exchange": "SZ", "name": "洋河股份", "role": "peer"},
 }
 
 # 默认抓取/入库的复权口径（第 1 周约定：不复权可审计，前复权供收益率计算）

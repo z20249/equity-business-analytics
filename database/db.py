@@ -57,6 +57,7 @@ FINANCIAL_COLUMNS: tuple[str, ...] = (
     "total_equity",
     "equity_attributable",
     "operating_cash_flow",
+    "r_and_d_expense",
     "source",
     "source_version",
     "fetched_at",

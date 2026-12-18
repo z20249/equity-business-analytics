@@ -186,6 +186,7 @@ ImportError: DLL load failed while importing _wrapper: 应用程序控制策略�
 | 2026-12-17 | 1.2 | 新增第 8 节：财务数据（新浪三大报表快照、字段映射、annual/quarter=单季/ttm 口径、清洗闸门与入库）；`financials` 表增加 `source_batch` 列并填充 138 行；指标口径另见 `docs/metric_definitions.md` |
 | 2026-12-17 | 1.3 | 审计修复：① 快照选择增加覆盖防缩水（最新批次行数变少/跨度变窄默认报错，`--allow-shrink` 显式放行）；② `schema.sql` 新增 5 个口径只读视图（`v_prices_*` / `v_financials_*`）防 ad-hoc SQL 混口径 |
 | 2026-12-18 | 1.4 | 第 4 周：新增指数快照约定（`data/raw/index/<代码>/`，新浪 `stock_zh_index_daily`，价格指数不含分红、无需复权、**不进 SQLite**）；市场指标口径见 `docs/market_metric_definitions.md` |
+| 2026-12-18 | 1.5 | 第 5 周：可比公司扩至 5 家（+泸州老窖/山西汾酒/洋河股份）；`financials` 增加 `r_and_d_expense` 列（映射利润表「研发费用」，单季/TTM 同流量换算）；同行对比见 `reports/peer_comparison/peer_comparison.md` |
 
 ## 7. 清洗与入库（第 2 周）
 
@@ -220,7 +221,7 @@ ImportError: DLL load failed while importing _wrapper: 应用程序控制策略�
 |---|---|---|---|
 | `companies` | `symbol` | `exchange`(SH/SZ/BJ)、`name`、`role`(research/peer/other)、`currency`、`updated_at`；symbol 必须 6 位数字 | 公司主数据：600519 贵州茅台 research、000858 五粮液 peer |
 | `prices` | `(symbol, trade_date, adjust)` | `open/high/low/close`(>0)、`volume`(≥0, 股)、`amount`(元)、`outstanding_share`(股)、`turnover`(小数)、`source_batch`；外键 → `companies`；索引 `(symbol, adjust, trade_date)` | 行情长表：**不复权与前复权各占一行**，用 `adjust` 区分 |
-| `financials` | `(symbol, report_period, period_type, statement_scope)` | `period_type`(annual/quarter=单季/ttm)、`statement_scope`(consolidated/parent)、`currency`/`unit`(默认 CNY/yuan)、`revenue/gross_profit/net_profit/net_profit_attributable/total_assets/total_liabilities/total_equity/equity_attributable/operating_cash_flow`、`source/source_version/fetched_at/source_batch` | 财务宽表，金额统一「元」；第 2 周建空表，**第 3 周已由新浪三大报表填充 138 行**（见第 8 节） |
+| `financials` | `(symbol, report_period, period_type, statement_scope)` | `period_type`(annual/quarter=单季/ttm)、`statement_scope`(consolidated/parent)、`currency`/`unit`(默认 CNY/yuan)、`revenue/gross_profit/net_profit/net_profit_attributable/total_assets/total_liabilities/total_equity/equity_attributable/operating_cash_flow/r_and_d_expense`、`source/source_version/fetched_at/source_batch` | 财务宽表，金额统一「元」；第 5 周起 5 家公司 345 行（每股 69，见第 8 节） |
 | `trade_calendar` | `cal_date` | `is_open`(0/1) | 交易日历（8797 个交易日，1990-12-19 ~ 2026-12-31）；支撑缺失交易日检测、第 4 周年化因子 |
 | `schema_meta` | `key` | `value` | 构建元数据：`schema_version`、`built_at`、`snapshot_batches`、`prices_rows`、`calendar_days` 等 |
 
@@ -300,6 +301,7 @@ ImportError: DLL load failed while importing _wrapper: 应用程序控制策略�
 | `gross_profit` | 利润表「营业收入」−「营业成本」 | **派生字段**；营业成本缺失则为空 |
 | `net_profit` | 利润表「净利润」 | 合并口径，含少数股东损益 |
 | `net_profit_attributable` | 利润表「归属于母公司所有者的净利润」 | 归母口径 |
+| `r_and_d_expense` | 利润表「研发费用」 | 第 5 周新增；历史早期未单独披露的期间为空，不填补；研发费用率在报告层计算（÷ 营业收入） |
 | `total_assets` | 资产负债表「资产总计」 | 期末时点 |
 | `total_liabilities` | 资产负债表「负债合计」 | 期末时点 |
 | `total_equity` | 资产负债表「所有者权益(或股东权益)合计」 | 期末时点 |

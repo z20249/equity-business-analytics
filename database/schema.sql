@@ -68,6 +68,7 @@ CREATE TABLE financials (
     total_equity            REAL,
     equity_attributable     REAL,
     operating_cash_flow     REAL,
+    r_and_d_expense         REAL,
     source                  TEXT,
     source_version          TEXT,
     fetched_at              TEXT,

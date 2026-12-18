@@ -149,7 +149,8 @@ equity-business-analytics/
 │  ├─ build_database.py        # 第 2/3 周：清洗 raw → processed CSV → 重建 SQLite（prices + financials）
 │  ├─ verify_sql.py            # 第 2 周：11 条 SQL vs pandas 独立实现逐条核对
 │  ├─ report_financial_metrics.py  # 第 3 周：读库算 9 个财务指标 → 真实数据报告
-│  └─ report_market_metrics.py # 第 4 周：市场表现与风险报告（含 SQL 交叉核对）
+│  ├─ report_market_metrics.py # 第 4 周：市场表现与风险报告（含 SQL 交叉核对）
+│  └─ report_peer_comparison.py # 第 5 周：可比性闸门 + 同行比较 + 经营分析报告
 ├─ src/
 │  ├─ data/
 │  │  ├─ market_provider.py    # AkShare 新浪日线/交易日历适配，失败重试、不造假数据
@@ -171,6 +172,7 @@ equity-business-analytics/
 │  ├─ test_cleaning.py / test_database.py / test_sql_queries.py   # 第 2 周
 │  ├─ test_financials_provider.py / test_financials_cleaning.py / test_financial_metrics.py  # 第 3 周
 │  ├─ test_market_metrics.py   # 第 4 周：小样本手工核对
+│  ├─ test_peer_report.py      # 第 5 周：可比性闸门 + 研发费用率
 │  └─ test_integration_akshare.py  # 真实网络测试，默认跳过
 ├─ docs/
 │  ├─ data_dictionary.md       # 数据字典（行情 + 清洗 + 表结构 + 财务数据 + 指数快照）
@@ -180,7 +182,8 @@ equity-business-analytics/
 │  ├─ validation/              # 行情校验报告（入 Git）
 │  ├─ sql_checks/              # SQL vs pandas 核对报告（入 Git）
 │  ├─ financial_metrics/       # 财务指标真实数据报告（入 Git）
-│  └─ market_metrics/          # 第 4 周市场表现与风险报告（入 Git）
+│  ├─ market_metrics/          # 第 4 周市场表现与风险报告（入 Git）
+│  └─ peer_comparison/         # 第 5 周同行比较与经营分析报告（入 Git）
 ├─ data/                       # 不入 Git
 │  ├─ raw/<代码>/              # 行情快照 CSV + meta.json
 │  ├─ raw/financials/<代码>/   # 财报三大报表快照 CSV + meta.json
@@ -522,6 +525,61 @@ $env:RUN_NETWORK_TESTS = "1"; .\.venv\Scripts\python.exe -m pytest tests\test_in
 5. 滚动波动率 20/60 日窗口是月/季的**交易日近似**；窗口未满的点为空，不是 0。
 6. 第 5 周同行对比直接用 `market_metrics.py` 的纯函数；第 6 周 Streamlit 画图时年化因子、复权方式、基准局限必须标注在图上。
 
+### 2026-12-18｜第 5 周：同行比较和经营报告（已完成）
+
+**任务与目标**：选择 2–4 家业务可比公司，比较营收增长、毛利率、净利率、ROE、资产负债率、经营现金流、研发费用率（数据可得时）和市场表现；完成 1,500–2,500 字经营分析报告（7 小节），区分事实/计算/解释/假设，不以财务比率断言经营原因或未来股价。
+
+**完成步骤**
+
+1. grill-me 三分支确认（均采纳推荐）：可比公司 = 五粮液 + 泸州老窖 000568 + 山西汾酒 600809 + 洋河股份 002304（4 家）；研发费用率 = `financials` 加 `r_and_d_expense` 列、报告层算率（不扩 9 指标集合）；报告文字 = 全文草稿（解释标"待验证"）。
+2. 实测新浪利润表含「研发费用」列（数据可得）；登记 3 家新公司到 `config/settings.py`；抓行情（各 1211 行 none+qfq，批次 `20261218T135729/135736/135742`）与财报三大报表（批次 `20261218T135754`）。
+3. `financials` 加列：`schema.sql` + `db.py` + `financials_cleaning.py`（INCOME_FIELDS 映射、累计→单季/TTM 同流量换算、输出列）；测试夹具补「研发费用」并加 3 处 R&D 差分/TTM 断言。
+4. `build_database.py --reset` 重建：**companies=5、prices=12110、financials=345**（每股 69 行）。
+5. `scripts/report_peer_comparison.py`：**可比性闸门**（期间覆盖/单位/合并口径任一不一致即拒绝比较）→ 9 指标（复用 `financial_metrics`）+ 研发费用率 + 市场表现（复用 `market_metrics`，5 家共同交易日窗口）→ 报告全文。
+6. `tests/test_peer_report.py`：闸门通过/拒绝（单位/口径/期间三类）+ 研发费用率边界（缺失/零分母/负分母）。
+7. 实跑生成 `reports/peer_comparison/peer_comparison.md`；全量 `pytest` 212 项（211 passed / 1 skipped）。
+
+**关键决策**
+
+| 决策 | 结论 | 理由 |
+|---|---|---|
+| 可比公司 | 五粮液/泸州老窖/山西汾酒/洋河股份（4 家） | 覆盖高端浓香/清香/深度调整样本；洋河的大幅下滑是有价值的对比素材；接口已参数化成本低 |
+| 研发费用率 | 表加 `r_and_d_expense`，率在报告层算 | 第 3 周 9 指标交付不动；第 6 周可直接用列；边界规则同第 3 周 |
+| 可比性闸门 | 期间/单位/合并口径不一致 → 报错拒绝比较 | 计划书硬要求"不一致就提示，不能直接比较"；测试锁住三类拒绝路径 |
+| 对比窗口 | 5 家行情共同交易日交集（新旧批次窗口差 1–3 天） | 不同轴对比会失真（第 4 周踩过） |
+| 报告纪律 | 事实/计算/解释（待验证）/假设四类显式标注 | 计划书：不得仅凭财务比率断言经营原因；解释全部降级为待验证方向 |
+
+**遇到的问题与处理**：① 新公司快照窗口（2021-12-20~2026-12-17）与旧批次（2021-12-17~2026-12-16）错位 → 对比前取 5 家日期交集（1210 天）；② 报告脚本首版有引号嵌套语法错误与占位死代码 → 生成前清理；③ 五粮液 2025 营收同比 -54.55% 等极端值经勾稽核对为源数据事实（四单季和 = 年度），如实呈现、解释只给待验证方向。
+
+**验收结果**
+
+- 报告 `reports/peer_comparison/peer_comparison.md`：**约 1,711 汉字**（计划书 1,500–2,500 ✅），7 小节齐全，事实/计算/解释/假设分离
+- 可比性闸门通过（5 家期间 2019-03-31~2026-09-30 一致、全部 yuan/consolidated）；研发费用率可得（TTM 0.13%~1.17%）
+- 2025 年关键值：茅台毛利率 91.18%、ROE 34.46%（与第 3 周报告逐位一致）；营收同比 -1.21%/-54.55%/-17.52%/+7.52%/-33.47%（茅/五/泸/汾/洋）
+- 市场表现（共同窗口 2021-12-20~2026-12-16）：累计 -14.9%/-61.2%/-56.7%/-45.8%/-72.5%；最大回撤 -38%~-78%
+- 测试：`pytest` → **211 passed, 1 skipped**（全量 212 项；本周新增 4 项：闸门通过/拒绝 ×3、研发费用率边界）
+
+**复现命令**（项目根目录，PowerShell）
+
+```powershell
+# 重建库（含 5 家 + R&D 列）
+.\.venv\Scripts\python.exe scripts\build_database.py --reset
+
+# 生成同行比较与经营分析报告
+.\.venv\Scripts\python.exe scripts\report_peer_comparison.py
+
+# 全量测试
+.\.venv\Scripts\python.exe -m pytest
+```
+
+**下次注意**
+
+1. `financials` 现在 5 家 × 69 = 345 行；裸查仍必须带 `period_type`（lint 拦）；研发费用早期年份为空是披露现实，不填补。
+2. 可比性闸门是硬闸门：加新公司前先跑 `build_database.py --reset`，闸门不过先查口径而不是放宽闸门。
+3. 报告的"解释（待验证）"**不得**在第 6 周图表里升级成结论；引用本报告数字时连同"事实/计算"标注一起引用。
+4. 五粮液 2025 营收 -54.55%、洋河 -33.47% 是源数据事实（非清洗错误）；写后续章节时可作"分化"论据，但原因解释仍需外部证据。
+5. 第 6 周 Streamlit 直接复用 `financial_metrics` / `market_metrics` / 本报告的数据口径；页面须标注数据来源、更新时间与基准局限。
+
 ## 实施进度
 
 - [x] 第 0 阶段：环境准备（Python / Git / VS Code / 虚拟环境 / 依赖 / 仓库）
@@ -529,7 +587,7 @@ $env:RUN_NETWORK_TESTS = "1"; .\.venv\Scripts\python.exe -m pytest tests\test_in
 - [x] 第 2 周：清洗、SQLite 和 SQL（cleaning.py → processed CSV → SQLite 5 表 → 11 条 SQL vs pandas 核对一致）
 - [x] 第 3 周：财务指标（新浪三大报表 → financials 138 行 → 9 个指标 + 口径文档 + 真实数据报告 + pytest）
 - [x] 第 4 周：市场表现与风险（qfq 收益/波动/回撤/滚动 + 沪深300 基准对比 + 口径文档 + 手工核对）
-- [ ] 第 5 周：同行比较和经营报告
+- [x] 第 5 周：同行比较和经营报告（4 家可比公司 + 研发费用率 + 可比性闸门 + 1,711 字报告，事实/计算/解释/假设分离）
 - [ ] 第 6 周：Streamlit 仪表盘
 - [ ] 第 7 周：基础回测（可选）
 - [ ] 第 8 周：测试、文档和作品集

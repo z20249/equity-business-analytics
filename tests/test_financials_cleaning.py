@@ -35,6 +35,7 @@ def make_statements() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
                     "营业成本": rev_cum * 0.4,
                     "净利润": rev_cum * 0.2,
                     "归属于母公司所有者的净利润": rev_cum * 0.18,
+                    "研发费用": rev_cum * 0.05,
                 }
             )
             assets = 1000.0 + 50.0 * q_index
@@ -117,6 +118,7 @@ def test_annual_rows_use_cumulative_values():
     assert r2019["net_profit"] == pytest.approx(84.0)
     assert r2019["net_profit_attributable"] == pytest.approx(75.6)
     assert r2019["operating_cash_flow"] == pytest.approx(105.0)
+    assert r2019["r_and_d_expense"] == pytest.approx(21.0)  # 累计值 420 × 0.05
     # 年末余额：2019 年是第 7 个季度（index 7）
     assert r2019["total_assets"] == pytest.approx(1000.0 + 50.0 * 7)
     assert r2019["total_liabilities"] == 400.0
@@ -134,6 +136,7 @@ def test_single_quarter_flows_are_differenced():
     assert q2["net_profit"] == pytest.approx(24.0)
     assert q2["net_profit_attributable"] == pytest.approx(21.6)
     assert q2["operating_cash_flow"] == pytest.approx(30.0)
+    assert q2["r_and_d_expense"] == pytest.approx(6.0)  # 单季 11 − 5（累计差分同其他流量）
     assert row(f, "2020-09-30", "quarter")["revenue"] == pytest.approx(140.0)
     assert row(f, "2020-12-31", "quarter")["revenue"] == pytest.approx(140.0)
     # 四个单季之和 == 全年
@@ -149,6 +152,7 @@ def test_ttm_flows_rolling_four_quarters():
     assert t2["gross_profit"] == pytest.approx(460.0 - 184.0)
     assert t2["net_profit"] == pytest.approx(92.0)
     assert t2["operating_cash_flow"] == pytest.approx(115.0)
+    assert t2["r_and_d_expense"] == pytest.approx(23.0)  # TTM = 11 + 21 − 9
     # 2019Q1 TTM = 80 + 340 − 70 = 350（用到了 2018 原始数据，虽然 2018 不输出）
     assert row(f, "2019-03-31", "ttm")["revenue"] == pytest.approx(350.0)
     # 年末 TTM == 年报
