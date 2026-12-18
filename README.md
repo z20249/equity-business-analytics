@@ -136,6 +136,8 @@ AkShare `stock_zh_a_hist`（东方财富 `push2his.eastmoney.com`）在本机代
 ```text
 equity-business-analytics/
 ├─ README.md
+├─ app.py                      # 第 6 周：Streamlit 入口（数据与口径摘要）
+├─ pages/                      # 第 6 周：1 公司概览 / 2 财务分析 / 3 同行对比 / 4 市场表现 / 5 策略研究（占位）
 ├─ requirements.txt
 ├─ pytest.ini
 ├─ .gitignore
@@ -161,6 +163,10 @@ equity-business-analytics/
 │  └─ analysis/
 │     ├─ financial_metrics.py  # 第 3 周：9 个财务指标纯函数 + 表级 compute_financial_metrics
 │     └─ market_metrics.py     # 第 4 周：收益/波动/回撤/超额 纯函数 + 表级 compute_market_metrics
+│  └─ ui/                      # 第 6 周：Streamlit 支撑层
+│     ├─ data.py               # 读库装载（st.cache_data，db_path 可注入）
+│     ├─ filters.py            # 侧边栏公司/日期筛选（session_state 跨页）
+│     └─ charts.py             # Plotly 构建（单位/来源注脚、涨红跌绿）
 ├─ database/
 │  ├─ schema.sql               # 5 张表：companies / prices / financials / trade_calendar / schema_meta
 │  ├─ db.py                    # 连接、init_db(reset)、批量加载、query_df、命名 SQL 解析
@@ -173,6 +179,8 @@ equity-business-analytics/
 │  ├─ test_financials_provider.py / test_financials_cleaning.py / test_financial_metrics.py  # 第 3 周
 │  ├─ test_market_metrics.py   # 第 4 周：小样本手工核对
 │  ├─ test_peer_report.py      # 第 5 周：可比性闸门 + 研发费用率
+│  ├─ test_ui_data.py          # 第 6 周：UI 数据装载 + 图表构建
+│  ├─ test_ui_pages.py         # 第 6 周：Streamlit AppTest 页面冒烟（缺本地数据自动跳过）
 │  └─ test_integration_akshare.py  # 真实网络测试，默认跳过
 ├─ docs/
 │  ├─ data_dictionary.md       # 数据字典（行情 + 清洗 + 表结构 + 财务数据 + 指数快照）
@@ -580,6 +588,54 @@ $env:RUN_NETWORK_TESTS = "1"; .\.venv\Scripts\python.exe -m pytest tests\test_in
 4. 五粮液 2025 营收 -54.55%、洋河 -33.47% 是源数据事实（非清洗错误）；写后续章节时可作"分化"论据，但原因解释仍需外部证据。
 5. 第 6 周 Streamlit 直接复用 `financial_metrics` / `market_metrics` / 本报告的数据口径；页面须标注数据来源、更新时间与基准局限。
 
+### 2026-12-18｜第 6 周：Streamlit 仪表盘（已完成）
+
+**任务与目标**：5 页面仪表盘（公司概览/财务分析/同行对比/市场表现/策略研究占位）；侧边栏选公司和日期；图表标注单位、来源、更新时间；缺失数据提示、错误可读；计算逻辑放 `src/`，验收 `streamlit run app.py` 可运行、筛选能更新页面。
+
+**完成步骤**
+
+1. grill-me 两分支确认（均采纳推荐）：导航 = 计划书 `pages/` 多页应用；筛选 = 公司单选 + 日期区间（同行对比页固定全量 5 家）。
+2. `src/ui/` 支撑层：`data.py`（读库装载 + `st.cache_data`，`db_path` 可注入便于单测）、`filters.py`（侧边栏组件，`session_state` 跨页共享、日期越界自动重置）、`charts.py`（Plotly 统一标题含单位 + 来源注脚 + **涨红跌绿**）。
+3. `app.py` 入口（项目说明、数据与口径摘要、批次/构建时间）+ `pages/1_公司概览`（主数据/最新行情/指标快照）+ `2_财务分析`（年度/单季/TTM 切换、收入利润现金流研发费率、比率趋势、notes 明细表）+ `3_同行对比`（**复用第 5 周可比性闸门**、5 家指标与市场对比）+ `4_市场表现`（累计 vs 沪深300、回撤、滚动波动率、月/年收益）+ `5_策略研究`（占位 + 第 7 周计划与红线）。
+4. 测试：`tests/test_ui_data.py`（临时库装载、指标含空值原因码、图表涨红跌绿/单位标题）+ `tests/test_ui_pages.py`（Streamlit **AppTest** 冒烟：6 个页面全部无异常；无本地数据自动跳过，纯克隆可跑）。
+5. 实跑验证：全量 `pytest` 221 passed / 1 skipped；`python -m streamlit run app.py --server.headless` 启动后 HTTP 200。
+
+**关键决策**
+
+| 决策 | 结论 | 理由 |
+|---|---|---|
+| 导航 | `app.py` + `pages/` 多页（Streamlit 原生） | 对齐计划书目录；筛选状态 session_state 跨页 |
+| 计算层 | 页面零公式，全部复用 `financial_metrics`/`market_metrics`/`comparability_gate` | 计划书"计算逻辑放 src/"；口径单一来源 |
+| 空值展示 | 「—」+ notes 原因码明细表 | 缺失是口径规则结果，必须可解释 |
+| 测试策略 | 单测用临时库；AppTest 冒烟用真实库但缺数据自动 skip | 不破坏"纯克隆可测试"，本地又有真机覆盖 |
+| 配色 | 涨红跌绿 | A 股惯例（项目约定） |
+
+**遇到的问题与处理**：① 换公司后日期区间可能越界 → `filters.py` 校验并重置；② 页面初版残留死代码与研发费率图未 ×100 → 冒烟前清理；③ AppTest 需要项目根在 `sys.path`（pytest `pythonpath=.` 已配，`python -m streamlit` 把 cwd 入路径，两者都通）。
+
+**验收结果**
+
+- `python -m streamlit run app.py` 可启动（headless 实测 HTTP 200）；5 页面 AppTest 全部无异常
+- 侧边栏公司/日期筛选生效（session_state 跨页保持）；图表标题含单位、底部注脚含来源与口径；同行对比页显示"可比性闸门：通过"
+- 测试：`pytest` → **221 passed, 1 skipped**（新增 10 项：装载 3、图表 1、AppTest 6）
+
+**复现命令**（项目根目录，PowerShell）
+
+```powershell
+# 启动仪表盘（浏览器自动打开 http://localhost:8501）
+.\.venv\Scripts\python.exe -m streamlit run app.py
+
+# 全量测试（含页面冒烟）
+.\.venv\Scripts\python.exe -m pytest
+```
+
+**下次注意**
+
+1. 页面只做编排：新指标先落 `src/analysis/` + 口径文档 + 测试，再进页面；别在 pages/ 里写公式。
+2. AppTest 冒烟测试依赖本地 `database/equity.db` 与指数快照（不入 Git），纯克隆环境自动跳过属预期。
+3. 图表规范：标题带单位、注脚带来源、涨红跌绿；第 7 周回测页沿用同一套。
+4. `st.cache_data` TTL 10 分钟：重建库后页面数字刷新最多延迟 10 分钟（或重启 Streamlit）。
+5. 第 7 周做双均线回测时按 5_策略研究 页列出的红线执行（防未来函数、成本滑点、样本外、不宣称有效）。
+
 ## 实施进度
 
 - [x] 第 0 阶段：环境准备（Python / Git / VS Code / 虚拟环境 / 依赖 / 仓库）
@@ -588,7 +644,7 @@ $env:RUN_NETWORK_TESTS = "1"; .\.venv\Scripts\python.exe -m pytest tests\test_in
 - [x] 第 3 周：财务指标（新浪三大报表 → financials 138 行 → 9 个指标 + 口径文档 + 真实数据报告 + pytest）
 - [x] 第 4 周：市场表现与风险（qfq 收益/波动/回撤/滚动 + 沪深300 基准对比 + 口径文档 + 手工核对）
 - [x] 第 5 周：同行比较和经营报告（4 家可比公司 + 研发费用率 + 可比性闸门 + 1,711 字报告，事实/计算/解释/假设分离）
-- [ ] 第 6 周：Streamlit 仪表盘
+- [x] 第 6 周：Streamlit 仪表盘（5 页面 + 侧边栏筛选 + 涨红跌绿图表 + AppTest 冒烟，计算逻辑全在 src/）
 - [ ] 第 7 周：基础回测（可选）
 - [ ] 第 8 周：测试、文档和作品集
 
