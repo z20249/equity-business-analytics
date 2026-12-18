@@ -138,6 +138,139 @@ def sina_symbol(symbol: str) -> str:
     return f"{exchange.lower()}{code}"
 
 
+# ---------------------------------------------------------------- 指数（第 4 周基准对比）
+# 指数代码与个股重叠（如 000001 既是上证指数也是平安银行），因此指数走**独立入口**，
+# 不复用 normalize_symbol（裸 6 位代码会按个股规则误判交易所，见 2026-12-17 审计）。
+
+INDEX_CATALOG: dict[str, tuple[str, str, str]] = {
+    # 6 位代码: (sina 前缀, 交易所, 名称)
+    "000300": ("sh", "SH", "沪深300"),
+    "000001": ("sh", "SH", "上证指数"),
+    "000905": ("sh", "SH", "中证500"),
+    "399001": ("sz", "SZ", "深证成指"),
+    "399006": ("sz", "SZ", "创业板指"),
+}
+
+_INDEX_RE = re.compile(
+    r"^(?:(?P<prefix>sh|sz)\.?)?(?P<code>\d{6})(?:\.(?P<suffix>sh|sz))?$",
+    re.IGNORECASE,
+)
+
+
+def normalize_index_symbol(symbol: str) -> tuple[str, str, str, str]:
+    """指数代码规范化 -> ``(6 位代码, 交易所, 名称, sina_symbol)``。
+
+    接受写法：``000300`` / ``sh000300`` / ``000300.SH``（裸代码仅限 INDEX_CATALOG 内的指数）。
+    """
+    if not isinstance(symbol, str):
+        raise ValueError(f"指数代码必须是字符串，收到 {type(symbol).__name__}")
+    text = symbol.strip()
+    match = _INDEX_RE.match(text)
+    if not match:
+        raise ValueError(f"无法识别的指数代码：{symbol!r}。示例：000300、sh000300、000300.SH")
+    code = match.group("code")
+    suffix = (match.group("suffix") or "").lower()
+    prefix = (match.group("prefix") or "").lower()
+    exchange = {"sh": "SH", "sz": "SZ"}[suffix or prefix] if (suffix or prefix) else ""
+    catalog = INDEX_CATALOG.get(code)
+    if catalog:
+        cat_prefix, cat_exchange, name = catalog
+        if exchange and exchange != cat_exchange:
+            raise ValueError(f"指数 {code} 应为 {cat_exchange} 交易所，收到 {exchange}")
+        exchange = cat_exchange
+        sina = f"{cat_prefix}{code}"
+    else:
+        if not exchange:
+            raise ValueError(
+                f"代码 {code} 不在指数目录 {sorted(INDEX_CATALOG)} 中且未写交易所前缀，"
+                "无法判断是指数还是个股；请写成 sh000300 形式或先在 INDEX_CATALOG 登记。"
+            )
+        name = code
+        sina = f"{exchange.lower()}{code}"
+    return code, exchange, name, sina
+
+
+def fetch_index_daily(
+    symbol: str,
+    start_date: str | None = None,
+    end_date: str | None = None,
+    *,
+    max_attempts: int = 3,
+    retry_delay: float = 2.0,
+    fetched_at: datetime | None = None,
+) -> FetchResult:
+    """获取指数日线（新浪 ``ak.stock_zh_index_daily``，价格指数、无需复权）。
+
+    接口返回全历史（不支持区间参数），本函数按 ``start_date``/``end_date`` 过滤（闭区间）。
+    失败抛 :class:`MarketDataError`，不返回空表或伪造数据。
+    """
+    if max_attempts < 1:
+        raise ValueError(f"max_attempts 至少为 1，收到 {max_attempts}")
+    code, exchange, name, ak_symbol = normalize_index_symbol(symbol)
+    start = normalize_date(start_date, "start_date") if start_date else None
+    end = normalize_date(end_date, "end_date") if end_date else None
+    if start and end and start > end:
+        raise ValueError(f"开始日期 {start} 晚于结束日期 {end}")
+
+    ak = _import_akshare()
+    frame: pd.DataFrame | None = None
+    last_exc: Exception | None = None
+    attempts = 0
+    for attempt in range(1, max_attempts + 1):
+        attempts = attempt
+        try:
+            frame = ak.stock_zh_index_daily(symbol=ak_symbol)
+            last_exc = None
+            break
+        except Exception as exc:
+            last_exc = exc
+            if attempt < max_attempts and retry_delay > 0:
+                time.sleep(retry_delay * attempt)
+
+    if last_exc is not None:
+        raise MarketDataError(
+            f"调用 AkShare stock_zh_index_daily 失败（代码={ak_symbol}，已尝试 {attempts} 次）："
+            f"{type(last_exc).__name__}: {last_exc}。请检查网络或接口是否变更；取数失败时不会生成任何数据。"
+        ) from last_exc
+
+    if not isinstance(frame, pd.DataFrame) or frame.empty:
+        raise MarketDataError(f"指数数据源返回空数据（代码={ak_symbol}）。请确认指数代码是否正确。")
+    missing = [col for col in _CORE_COLUMNS if col not in frame.columns]
+    if missing:
+        raise MarketDataError(
+            f"AkShare 指数接口返回的列与预期不符，缺少核心列 {missing}；实际列为 {list(frame.columns)}。"
+        )
+
+    work = frame.reset_index(drop=True)
+    if start:
+        work = work[work["date"].astype(str).str.replace("-", "", regex=False) >= start]
+    if end:
+        work = work[work["date"].astype(str).str.replace("-", "", regex=False) <= end]
+    if work.empty:
+        raise MarketDataError(f"指数 {ak_symbol} 在区间 {start}~{end} 内没有任何数据。")
+    work = work.reset_index(drop=True)
+
+    now = fetched_at or datetime.now(CN_TZ)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=CN_TZ)
+
+    return FetchResult(
+        frame=work,
+        symbol=code,
+        exchange=exchange,
+        adjust="none",
+        adjust_label=f"价格指数（{name}）",
+        source="akshare",
+        source_version=_akshare_version(),
+        interface="stock_zh_index_daily",
+        frequency="1d",
+        start_date=start or "",
+        end_date=end or "",
+        fetched_at=now.isoformat(timespec="seconds"),
+        attempts=attempts,
+    )
+
+
 def normalize_date(value: str, name: str = "date") -> str:
     """校验日期字符串（``YYYYMMDD`` 或 ``YYYY-MM-DD``），返回 ``YYYYMMDD``。"""
     if not isinstance(value, str) or not re.fullmatch(r"\d{4}-?\d{2}-?\d{2}", value.strip()):

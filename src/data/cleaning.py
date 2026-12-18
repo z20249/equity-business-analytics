@@ -335,3 +335,63 @@ def find_latest_snapshots(
             print(f"警告（已放行）：{detail}", file=sys.stderr)
         best[adjust] = {k: chosen[k] for k in ("meta", "csv_path", "meta_path", "batch")}
     return best
+
+
+def find_latest_index_snapshot(
+    raw_dir: Path, code: str, *, allow_shrink: bool = False
+) -> dict[str, Any]:
+    """在 ``data/raw/index/<代码>/`` 下找指数**最新**快照并校验 sha256（第 4 周基准用）。
+
+    与 :func:`find_latest_snapshots` 同一套防缩水规则：最新批次覆盖缩水默认报错，
+    ``allow_shrink=True`` 放行并打警告。返回 ``{meta, csv_path, meta_path, batch}``。
+    """
+    index_dir = Path(raw_dir) / str(code)
+    meta_files = sorted(index_dir.glob("*.meta.json"))
+    if not meta_files:
+        raise CleaningError(f"未找到指数 {code} 的快照（{index_dir}），请先运行 scripts/fetch_index_data.py")
+
+    entries: list[dict[str, Any]] = []
+    for meta_path in meta_files:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        csv_name = meta.get("csv_file") or meta_path.name.replace(".meta.json", ".csv")
+        csv_path = meta_path.parent / csv_name
+        if not csv_path.exists():
+            raise CleaningError(f"meta 指向的 CSV 不存在：{csv_path}")
+        actual_sha = sha256_of_file(csv_path)
+        if actual_sha != meta.get("sha256"):
+            raise CleaningError(
+                f"指数快照 sha256 校验失败（文件可能被改动）：{csv_path.name}；"
+                f"meta={meta.get('sha256')}，实际={actual_sha}"
+            )
+        entries.append(
+            {
+                "meta": meta,
+                "csv_path": csv_path,
+                "meta_path": meta_path,
+                "batch": Path(csv_name).stem.split("_")[-1],
+                "coverage": _snapshot_coverage(meta),
+            }
+        )
+
+    chosen = max(entries, key=lambda e: str(e["meta"]["fetched_at"]))
+    regressions: list[str] = []
+    for other in entries:
+        if other is chosen:
+            continue
+        for reason in _coverage_regressions(chosen["coverage"], other["coverage"]):
+            regressions.append(f"较批次 {other['batch']}：{reason}")
+    if regressions:
+        n_rows, n_first, n_last = chosen["coverage"]
+        o = max((e for e in entries if e is not chosen), key=lambda e: str(e["meta"]["fetched_at"]))
+        o_rows, o_first, o_last = o["coverage"]
+        detail = (
+            f"指数快照覆盖缩水：{code} 最新批次 {chosen['batch']}"
+            f"（行数 {n_rows}，{n_first} ~ {n_last}）不如旧批次 {o['batch']}"
+            f"（行数 {o_rows}，{o_first} ~ {o_last}）：{'；'.join(regressions)}"
+        )
+        if not allow_shrink:
+            raise CleaningError(
+                detail + "。默认拒绝；确认要使用缩水批次请加 --allow-shrink 或 allow_shrink=True"
+            )
+        print(f"警告（已放行）：{detail}", file=sys.stderr)
+    return {k: chosen[k] for k in ("meta", "csv_path", "meta_path", "batch")}

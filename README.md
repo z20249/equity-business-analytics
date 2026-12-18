@@ -145,9 +145,11 @@ equity-business-analytics/
 ├─ scripts/
 │  ├─ fetch_market_data.py     # 第 1 周：抓行情原始快照 + 只读校验
 │  ├─ fetch_financials.py      # 第 3 周：抓新浪三大报表原始快照（合并报表、累计值）
+│  ├─ fetch_index_data.py      # 第 4 周：抓指数日线快照（沪深300 等，基准对比用）
 │  ├─ build_database.py        # 第 2/3 周：清洗 raw → processed CSV → 重建 SQLite（prices + financials）
 │  ├─ verify_sql.py            # 第 2 周：11 条 SQL vs pandas 独立实现逐条核对
-│  └─ report_financial_metrics.py  # 第 3 周：读库算 9 个财务指标 → 真实数据报告
+│  ├─ report_financial_metrics.py  # 第 3 周：读库算 9 个财务指标 → 真实数据报告
+│  └─ report_market_metrics.py # 第 4 周：市场表现与风险报告（含 SQL 交叉核对）
 ├─ src/
 │  ├─ data/
 │  │  ├─ market_provider.py    # AkShare 新浪日线/交易日历适配，失败重试、不造假数据
@@ -156,7 +158,8 @@ equity-business-analytics/
 │  │  ├─ financials_provider.py   # 第 3 周：新浪三大报表适配
 │  │  └─ financials_cleaning.py   # 第 3 周：财报清洗（映射、累计→单季差分、TTM、配平闸门）
 │  └─ analysis/
-│     └─ financial_metrics.py  # 第 3 周：9 个财务指标纯函数 + 表级 compute_financial_metrics
+│     ├─ financial_metrics.py  # 第 3 周：9 个财务指标纯函数 + 表级 compute_financial_metrics
+│     └─ market_metrics.py     # 第 4 周：收益/波动/回撤/超额 纯函数 + 表级 compute_market_metrics
 ├─ database/
 │  ├─ schema.sql               # 5 张表：companies / prices / financials / trade_calendar / schema_meta
 │  ├─ db.py                    # 连接、init_db(reset)、批量加载、query_df、命名 SQL 解析
@@ -167,17 +170,21 @@ equity-business-analytics/
 │  ├─ test_market_provider.py / test_validation.py      # 第 1 周离线单测
 │  ├─ test_cleaning.py / test_database.py / test_sql_queries.py   # 第 2 周
 │  ├─ test_financials_provider.py / test_financials_cleaning.py / test_financial_metrics.py  # 第 3 周
+│  ├─ test_market_metrics.py   # 第 4 周：小样本手工核对
 │  └─ test_integration_akshare.py  # 真实网络测试，默认跳过
 ├─ docs/
-│  ├─ data_dictionary.md       # 数据字典（行情 + 清洗 + 表结构 + 财务数据）
-│  └─ metric_definitions.md    # 第 3 周：财务指标公式、单位、期间、来源、限制、原因码
+│  ├─ data_dictionary.md       # 数据字典（行情 + 清洗 + 表结构 + 财务数据 + 指数快照）
+│  ├─ metric_definitions.md    # 第 3 周：财务指标公式、单位、期间、来源、限制、原因码
+│  └─ market_metric_definitions.md  # 第 4 周：市场指标公式、年化因子、复权与基准口径
 ├─ reports/
 │  ├─ validation/              # 行情校验报告（入 Git）
 │  ├─ sql_checks/              # SQL vs pandas 核对报告（入 Git）
-│  └─ financial_metrics/       # 财务指标真实数据报告（入 Git）
+│  ├─ financial_metrics/       # 财务指标真实数据报告（入 Git）
+│  └─ market_metrics/          # 第 4 周市场表现与风险报告（入 Git）
 ├─ data/                       # 不入 Git
 │  ├─ raw/<代码>/              # 行情快照 CSV + meta.json
 │  ├─ raw/financials/<代码>/   # 财报三大报表快照 CSV + meta.json
+│  ├─ raw/index/<代码>/        # 第 4 周指数快照 CSV + meta.json（基准，不进库）
 │  ├─ processed/<代码>/        # 清洗后的标准长表 CSV（行情 + 财报）+ trade_calendar.csv
 │  └─ sample/                  # 公开演示数据（确认许可后才放）
 └─ .venv/                      # 不提交
@@ -451,13 +458,77 @@ $env:RUN_NETWORK_TESTS = "1"; .\.venv\Scripts\python.exe -m pytest tests\test_in
 3. GitHub push 仍未打通：在自己终端配好凭据后执行 `git push`（远程 `z20249/equity-business-analytics`）。
 4. **留到项目结束前统一处理的低优先级清单**：README「数据源决策」表「财务数据 待接入」陈旧行（约 29 行）；`requirements.txt` 头注释称 pip freeze 生成（实为手工挑选）；`financials_cleaning.py` 死代码 `gross_profit_cum`；`trade_calendar` 只存 `is_open=1` 与 schema 两态注释不符（改名或补注释）；`compute_financial_metrics` 余额 `setdefault` 取首行可加一致性断言。
 
+### 2026-12-18｜第 4 周：市场表现与风险（已完成）
+
+**任务与目标**：实现日/月/年收益、累计收益、年化波动率、最大回撤、滚动波动率，数据可得时加基准指数对比；明确复权方式、交易日年化因子和计算口径；用小样本手工核对。
+
+**完成步骤**
+
+1. 实测基准数据源：新浪 `ak.stock_zh_index_daily(symbol='sh000300')` 可用（全历史 2002→当日）。grill-me 两分支确认（均采纳推荐）：基准=沪深300 价格指数、独立快照不进 SQLite；年化因子=样本内交易日数÷年数。
+2. `market_provider.py` 新增**指数独立入口** `fetch_index_daily()` + `INDEX_CATALOG`（000300/000001/000905/399001/399006）：不复用 `normalize_symbol`（裸 6 位代码按个股规则会把 000300 误判 SZ——正是审计遗留点），失败抛 `MarketDataError` 绝不造假数据。
+3. `scripts/fetch_index_data.py`：抓取 → `data/raw/index/000300/000300_<批次>.csv` + `.meta.json`（sha256/来源/抓取时间/行数/区间），只读校验（重复日期/日期解析/非正收盘）；`cleaning.py` 加 `find_latest_index_snapshot`（沿用防缩水规则）。
+4. `src/analysis/market_metrics.py`：纯函数（日/月/年收益、累计收益、净值、区间收益、年化因子、年化波动率、滚动波动率 20/60 日、最大回撤、超额收益）+ 表级 `compute_market_metrics`；边界一律 `ValueError` 或 `None`，不填补。
+5. `scripts/report_market_metrics.py`：三标的（600519/000858/000300）统一切**共同交易日窗口**后算全套指标 → `reports/market_metrics/market_metrics.md`（口径摘要/汇总/年度/月度/基准对比/手工核对/限制）。
+6. `docs/market_metric_definitions.md`：每个指标公式、单位、期间、来源、限制 + 年化因子与复权口径。
+7. `tests/test_market_metrics.py`：15 项小样本手工核对（日/月/年收益、区间收益、波动率、滚动、回撤三种情形、超额、年化因子、六类边界）。
+8. 实跑：指数快照批次 `20261218T133842`（6054 行，2002-01-04 ~ 2026-12-17）；报告生成；全量 `pytest` 207 passed / 1 skipped。
+
+**关键决策**
+
+| 决策 | 结论 | 理由 |
+|---|---|---|
+| 基准 | 沪深300 **价格指数**（sh000300），独立快照、不进 SQLite | 大盘蓝筹标准基准；接口实测可用；不动 prices 表语义，第 5/6 周要进库再加表 |
+| 年化因子 | **样本交易日数 ÷ 年数**（1211/5 年 ≈ 242.4），报告列 242/243 参照 | 数据驱动可复算；不用美股 252（会高估约 2%） |
+| 收益率 | 简单收益率；月/年收益 = 期末最后交易日 vs 上期末 | 与比率小数口径一致、跨期可连乘；标准年收益定义 |
+| 对比窗口 | 三标的统一切共同交易日（1211 天） | 指数快照是全历史，不切会与个股 5 年窗口不同轴（首版报告就踩了，已修） |
+| 指数入口 | 独立 `normalize_index_symbol`，不复用个股 `normalize_symbol` | 000300/000001 等代码与个股重叠，审计已标记误判风险 |
+
+**遇到的问题与处理**
+
+| 问题 | 现象 / 定位 | 处理 | 教训 |
+|---|---|---|---|
+| 基准与个股不同轴 | 首版报告沪深300 累计 +203%（2002 起 24 年）与个股 5 年窗口并排 | 加载后取三者共同交易日交集统一切窗 | 与别人对比前先对齐时间轴，指数接口默认全历史 |
+| SQL「年区间收益」≠ 年收益 | 第 2 周 `two_company_period_return` 是**年内首日→末日**（2025-01-02→12-31，-4.0270%），标准年收益是上年末→年末（-6.29%），差 2025-01-02 当日 | 两者都保留：`interval_return` 复现 SQL 窗口做交叉核对，年表用标准定义并加注 | 同名不同窗很常见；交叉核对必须先对齐窗口语义 |
+| 无回撤序列的峰谷语义 | 净值单调不减时 dd 全 0，`idxmin` 取首日、峰值取到末日（峰谷颠倒） | `max_dd == 0` 走专门分支：峰=谷=末日、收复空、持续 0 天 | 退化输入要有专门分支，别让通用算法在退化情形输出荒谬结果 |
+
+**验收结果**
+
+- 报告 `reports/market_metrics/market_metrics.md`（共同窗口 2021-12-17 ~ 2026-12-16，1211 天，年化因子 242.4）：
+  - 累计：600519 **-14.58%**、000858 **-61.10%**、沪深300 **-19.37%**；年化波动 24.12% / 28.70% / 17.66%
+  - 最大回撤：-38.38%（2021-12-24→2026-06-26，未收复）/ -66.18% / -36.25%（2026-05-13 收复）
+  - 累计超额 vs 沪深300：600519 **+1.51%**、000858 **-51.84%**
+- **交叉核对通过（脚本内置硬断言）**：2025 年区间收益 600519 -4.03%、000858 -17.18%，与第 2 周 `verify_sql` 核对值一致（容差 1e-6）
+- 测试：`pytest` → **207 passed, 1 skipped**（新增 15 项小样本手工核对）
+
+**复现命令**（项目根目录，PowerShell）
+
+```powershell
+# 抓指数快照（每次新批次，不覆盖）
+.\.venv\Scripts\python.exe scripts\fetch_index_data.py --symbol 000300
+
+# 生成市场表现与风险报告（内置 SQL 交叉核对）
+.\.venv\Scripts\python.exe scripts\report_market_metrics.py
+
+# 小样本手工核对测试
+.\.venv\Scripts\python.exe -m pytest tests\test_market_metrics.py
+```
+
+**下次注意**
+
+1. 一切收益/波动/回撤用 **qfq**；指数是**价格指数不含分红**，与个股 qfq 长期对比偏向个股（茅台分红率高偏差更明显），报告要带此局限。
+2. 年收益两个口径别混：`yearly_returns` 是**上年末→年末**（标准）；第 2 周 SQL 的区间收益是**年内首日→末日**；差一天的收益，交叉核对用 `interval_return`。
+3. 指数代码走 `normalize_index_symbol` / `fetch_index_daily`，**不要**用 `normalize_symbol`（000300 会被误判 SZ）；新指数先在 `INDEX_CATALOG` 登记。
+4. 指数快照在 `data/raw/index/<代码>/`，防缩水规则与行情一致；报告只认最新批次，跨批次 qfq/指数数字不可混用。
+5. 滚动波动率 20/60 日窗口是月/季的**交易日近似**；窗口未满的点为空，不是 0。
+6. 第 5 周同行对比直接用 `market_metrics.py` 的纯函数；第 6 周 Streamlit 画图时年化因子、复权方式、基准局限必须标注在图上。
+
 ## 实施进度
 
 - [x] 第 0 阶段：环境准备（Python / Git / VS Code / 虚拟环境 / 依赖 / 仓库）
 - [x] 第 1 周：获取行情数据（AkShare 新浪日线 5 年，不复权 + 前复权快照，只读校验，数据字典）
 - [x] 第 2 周：清洗、SQLite 和 SQL（cleaning.py → processed CSV → SQLite 5 表 → 11 条 SQL vs pandas 核对一致）
 - [x] 第 3 周：财务指标（新浪三大报表 → financials 138 行 → 9 个指标 + 口径文档 + 真实数据报告 + pytest）
-- [ ] 第 4 周：市场表现与风险
+- [x] 第 4 周：市场表现与风险（qfq 收益/波动/回撤/滚动 + 沪深300 基准对比 + 口径文档 + 手工核对）
 - [ ] 第 5 周：同行比较和经营报告
 - [ ] 第 6 周：Streamlit 仪表盘
 - [ ] 第 7 周：基础回测（可选）

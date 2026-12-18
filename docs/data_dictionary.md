@@ -109,6 +109,19 @@ ImportError: DLL load failed while importing _wrapper: 应用程序控制策略�
 
 每次运行都会生成**新批次**（新时间戳）的快照与校验报告，不覆盖旧批次；退出码 `0`=通过（可含 warning）、`1`=校验发现 error、`2`=取数/参数失败。
 
+### 指数快照（第 4 周，基准对比用）
+
+```powershell
+# 沪深300（默认）；也支持 000001/sh000001 等 INDEX_CATALOG 内指数
+.\.venv\Scripts\python.exe scripts\fetch_index_data.py --symbol 000300
+```
+
+- 接口：新浪 `ak.stock_zh_index_daily`（全历史，2002 年起；脚本支持 `--start/--end` 过滤）；
+- 落盘：`data/raw/index/<代码>/<代码>_<批次>.csv` + `.meta.json`（同款 sha256/来源/抓取时间约定）；
+- 字段：`date, open, high, low, close, volume`（**无** amount/turnover/outstanding_share）；日期 `YYYY-MM-DD`，收盘价为**价格指数点位**（不含分红、无需复权）；
+- **不进 SQLite**（消费方只有 `scripts/report_market_metrics.py`）；覆盖防缩水规则与行情快照一致；
+- 指数代码与个股重叠（如 000001 既是上证指数也是平安银行），取数走独立入口 `normalize_index_symbol`，勿用个股 `normalize_symbol`。
+
 ## 4. 数据质量校验
 
 校验层 `src/data/validation.py` **只读**：只报告、不修数据、不填补、不删行。每条规则给出级别、命中条数、样本。
@@ -172,6 +185,7 @@ ImportError: DLL load failed while importing _wrapper: 应用程序控制策略�
 | 2026-12-17 | 1.1 | 补入五粮液 000858 快照与校验结论；新增第 7 节：清洗规则、processed 文件规范、SQLite 表结构、可重复初始化与 11 条 SQL 核对结果 |
 | 2026-12-17 | 1.2 | 新增第 8 节：财务数据（新浪三大报表快照、字段映射、annual/quarter=单季/ttm 口径、清洗闸门与入库）；`financials` 表增加 `source_batch` 列并填充 138 行；指标口径另见 `docs/metric_definitions.md` |
 | 2026-12-17 | 1.3 | 审计修复：① 快照选择增加覆盖防缩水（最新批次行数变少/跨度变窄默认报错，`--allow-shrink` 显式放行）；② `schema.sql` 新增 5 个口径只读视图（`v_prices_*` / `v_financials_*`）防 ad-hoc SQL 混口径 |
+| 2026-12-18 | 1.4 | 第 4 周：新增指数快照约定（`data/raw/index/<代码>/`，新浪 `stock_zh_index_daily`，价格指数不含分红、无需复权、**不进 SQLite**）；市场指标口径见 `docs/market_metric_definitions.md` |
 
 ## 7. 清洗与入库（第 2 周）
 
