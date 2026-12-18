@@ -13,6 +13,16 @@ from database import db
 from src.ui import charts
 from src.ui import data as uidata
 
+ROOT = Path(__file__).resolve().parents[1]
+PAGES = [
+    "app.py",
+    "pages/1_公司概览.py",
+    "pages/2_财务分析.py",
+    "pages/3_同行对比.py",
+    "pages/4_市场表现.py",
+    "pages/5_策略研究.py",
+]
+
 
 @pytest.fixture()
 def temp_db(tmp_path: Path) -> Path:
@@ -82,6 +92,46 @@ def test_r_and_d_ratio_edges():
     assert uidata.r_and_d_ratio(0.0, 5.0) is None
     assert uidata.r_and_d_ratio(1000.0, None) is None
     assert uidata.r_and_d_ratio(float("nan"), 5.0) is None
+
+
+# ---------------------------------------------------------------- 本地数据守卫
+
+
+def test_missing_local_data_flags_absent_files_without_creating_them(tmp_path: Path):
+    issues = uidata.missing_local_data(db_path=tmp_path / "nope.db", raw_dir=tmp_path / "raw")
+    assert len(issues) == 2
+    assert any("equity.db" in s for s in issues)
+    assert any("000300" in s for s in issues)
+    assert not (tmp_path / "nope.db").exists()  # 只读检查，不创建空库
+
+
+def test_missing_local_data_ready_and_incomplete(temp_db: Path, tmp_path: Path):
+    raw = tmp_path / "raw"
+    idx = raw / "index" / "000300"
+    idx.mkdir(parents=True)
+    (idx / "000300_T.csv").write_text("date,close\n2024-01-02,1\n", encoding="utf-8")
+    assert uidata.missing_local_data(db_path=temp_db, raw_dir=raw) == []
+
+    empty = tmp_path / "empty.db"
+    db.init_db(empty, reset=True)  # 有表但 companies 为空
+    issues = uidata.missing_local_data(db_path=empty, raw_dir=raw)
+    assert len(issues) == 1 and "companies" in issues[0]
+
+
+@pytest.mark.parametrize("rel_path", PAGES)
+def test_pages_show_guidance_instead_of_crashing_without_local_data(
+    monkeypatch, tmp_path: Path, rel_path: str
+):
+    """干净克隆（无 equity.db / 无 raw 快照）下每个页面都给缺失提示，不抛异常。"""
+    pytest.importorskip("streamlit.testing.v1")
+    from streamlit.testing.v1 import AppTest
+
+    monkeypatch.setattr(settings, "DB_PATH", tmp_path / "missing" / "equity.db")
+    monkeypatch.setattr(settings, "RAW_DIR", tmp_path / "raw")
+    at = AppTest.from_file(str(ROOT / rel_path), default_timeout=60)
+    at.run()
+    assert not at.exception, f"{rel_path} 在无本地数据时抛异常：{at.exception}"
+    assert at.error and "本地数据未就绪" in str(at.error[0].value)
 
 
 # ---------------------------------------------------------------- 图表构建

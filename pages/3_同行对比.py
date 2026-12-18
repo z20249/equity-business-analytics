@@ -10,6 +10,7 @@ from src.ui import charts
 from src.ui import data as uidata
 
 st.set_page_config(page_title="同行对比", layout="wide")
+uidata.require_local_data()
 
 st.title("同行对比（白酒行业 5 家）")
 st.caption(

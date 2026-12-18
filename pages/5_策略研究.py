@@ -14,6 +14,7 @@ from src.ui import data as uidata
 from src.ui.filters import sidebar_filters
 
 st.set_page_config(page_title="策略研究", layout="wide")
+uidata.require_local_data()
 sel = sidebar_filters()
 symbol, name = sel["symbol"], sel["name"]
 

@@ -15,6 +15,8 @@ from src.ui import data as uidata
 
 st.set_page_config(page_title="上市公司经营分析与量化研究平台", page_icon="📈", layout="wide")
 
+uidata.require_local_data()
+
 st.title("上市公司经营分析与量化研究平台")
 st.caption("MBA 学习与作品展示用途，不构成任何投资建议。")
 

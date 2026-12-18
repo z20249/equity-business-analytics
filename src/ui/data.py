@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import math
+import sqlite3
 from pathlib import Path
 from typing import Any
 
@@ -120,6 +121,52 @@ def load_meta(*, db_path: Path | None = None) -> dict[str, str]:
         return db.get_meta(conn)
     finally:
         conn.close()
+
+
+def missing_local_data(*, db_path: Path | None = None, raw_dir: Path | None = None) -> list[str]:
+    """检查本地数据（SQLite 库 + 指数快照）是否就绪；返回缺失项说明，空列表 = 就绪。
+
+    只读检查，绝不创建任何文件（克隆仓库没有 data/ 与 equity.db，属正常情况）。
+    """
+    db_file = Path(db_path) if db_path is not None else settings.DB_PATH
+    raw = Path(raw_dir) if raw_dir is not None else settings.RAW_DIR
+    issues: list[str] = []
+    if not db_file.exists() or db_file.stat().st_size == 0:
+        issues.append("数据库 `database/equity.db` 不存在（尚未构建）")
+    else:
+        conn = sqlite3.connect(f"file:{db_file.as_posix()}?mode=ro", uri=True)
+        try:
+            tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+            if not {"companies", "prices", "financials", "schema_meta"} <= tables:
+                issues.append("数据库 `database/equity.db` 表结构不完整（空库或旧版本）")
+            elif conn.execute("SELECT COUNT(*) FROM companies").fetchone()[0] == 0:
+                issues.append("数据库 `database/equity.db` 的 companies 表为空")
+        finally:
+            conn.close()
+    index_dir = raw / "index" / "000300"
+    if not index_dir.exists() or not any(index_dir.glob("*.csv")):
+        issues.append("沪深300 指数快照缺失（`data/raw/index/000300/` 下没有 CSV）")
+    return issues
+
+
+def require_local_data() -> None:
+    """页面顶部守卫：本地数据缺失时给出可执行的构建指引并停止渲染，而不是裸抛 SQL 报错。"""
+    issues = missing_local_data()
+    if not issues:
+        return
+    st.error("本地数据未就绪：本页需要本机 SQLite 数据库与行情快照（均不入 Git，克隆后需自行构建）。")
+    st.markdown("\n".join(f"- {item}" for item in issues))
+    st.markdown("**构建步骤（项目根目录，PowerShell）**：")
+    st.code(
+        ".\\.venv\\Scripts\\python.exe scripts\\fetch_market_data.py --symbol 600519 --years 5\n"
+        ".\\.venv\\Scripts\\python.exe scripts\\fetch_financials.py\n"
+        ".\\.venv\\Scripts\\python.exe scripts\\fetch_index_data.py --symbol 000300\n"
+        ".\\.venv\\Scripts\\python.exe scripts\\build_database.py --reset\n"
+        ".\\.venv\\Scripts\\python.exe -m streamlit run app.py",
+        language="powershell",
+    )
+    st.caption("完整流程见 README「快速开始」；无本地数据时 `pytest` 仍可通过（依赖本地数据的用例自动跳过）。")
+    st.stop()
 
 
 def r_and_d_ratio(revenue: Any, r_and_d: Any) -> float | None:

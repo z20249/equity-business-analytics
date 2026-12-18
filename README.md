@@ -239,6 +239,8 @@ cd equity-business-analytics
 .\.venv\Scripts\python.exe -m streamlit run app.py              # 打开仪表盘
 ```
 
+> **干净克隆首次运行**：`database/equity.db` 与 `data/raw/` 都不入 Git。克隆后直接 `streamlit run app.py`，页面会显示「本地数据未就绪」的缺失清单与构建命令（不会再抛原始 SQL 报错）。按指引先抓取原始快照（`fetch_market_data.py` / `fetch_financials.py` / `fetch_index_data.py`），再执行 `build_database.py --reset` 即可。
+
 ## 仪表盘截图
 
 **公司概览**（主数据、最新行情、前复权走势）：
@@ -757,6 +759,26 @@ $env:RUN_NETWORK_TESTS = "1"; .\.venv\Scripts\python.exe -m pytest tests\test_in
 **下次注意**：本项目按计划书八周全部完成。后续迭代方向见「项目复盘」节；低优先级清单已清空。
 5. 第 8 周收尾：清调试代码、README 截图、数据许可与已知限制、密钥检查、项目复盘。
 
+### 2026-12-18｜克隆验收与无数据页面守卫（已完成）
+
+**任务与目标**：在全新克隆（无 `data/`、无 `equity.db`）里走一遍验收：干净 venv 安装依赖 → 全量测试 → `streamlit run app.py`，确认缺本地数据时是给提示还是直接崩。
+
+**完成步骤**
+
+1. `git clone` 到临时目录 → 确认 87 个受控文件，无 `data/`、无 `.db`、无 `.env`。
+2. 新建 venv 安装 `requirements.txt`（沙箱内直连 PyPI 下载被限速，改用清华镜像装完；与依赖清单无关）→ 全部锁定版本解析成功，`akshare 1.17.94` 可正常导入。
+3. `pytest`：主仓库 237 passed / 1 skipped；干净克隆 231 passed / 7 skipped（6 个 `test_ui_pages.py` 因无本地库跳过 + 1 个网络测试），总数与主仓库一致。
+4. 干净克隆用 AppTest 跑 6 个页面 → **暴露缺陷**：5 个页面直接抛 `sqlite3` 原始异常（`no such table: companies/schema_meta`），同行对比页把原始 SQL 报错塞进 `st.error`；而且 `db.connect` 会顺手建出 0 字节的 `equity.db`。
+5. 修复：`src/ui/data.py` 新增 `missing_local_data()`（只读检查库文件 / 表结构 / companies 行数 / 沪深300 快照，不创建文件）与 `require_local_data()`（页面顶部守卫：`st.error` 列缺失项 + 构建命令 + `st.stop()`）；`app.py` 与 5 个页面在 `set_page_config` 之后、侧边栏筛选之前调用。
+6. 测试：`tests/test_ui_data.py` 新增 8 项（缺失检测且不建文件、就绪/空库判定、6 个页面无数据 AppTest 不抛异常且有提示）。
+7. 克隆复测：6 个页面全部显示「本地数据未就绪」、无异常、不生成 `equity.db`；`streamlit run app.py` headless HTTP 200。
+
+**关键决策**：守卫放在页面顶部而不是 `db.connect` 兜底——页面要能渲染出指引，也不能靠悄悄建空库掩盖缺数据；检测走 SQLite 只读 URI，缺数据时文件系统保持原样。
+
+**验收结果**：干净克隆 `pip install` 一次成功；测试全绿（主仓库 237 passed / 1 skipped）；无数据时 Streamlit 给可执行指引、不再崩；有数据时 6 页 AppTest 仍全过。
+
+**下次注意**：新增页面必须在 `st.set_page_config` 后调用 `uidata.require_local_data()`；改 `settings.DB_PATH` 或快照路径时同步检查该函数。
+
 ## 实施进度
 
 - [x] 第 0 阶段：环境准备（Python / Git / VS Code / 虚拟环境 / 依赖 / 仓库）
@@ -768,6 +790,7 @@ $env:RUN_NETWORK_TESTS = "1"; .\.venv\Scripts\python.exe -m pytest tests\test_in
 - [x] 第 6 周：Streamlit 仪表盘（5 页面 + 侧边栏筛选 + 涨红跌绿图表 + AppTest 冒烟，计算逻辑全在 src/）
 - [x] 第 7 周：基础回测（双均线、T+1 开盘成交防未来函数、成本滑点、样本内外、参数与成本敏感性、红线声明）
 - [x] 第 8 周：测试、文档和作品集（遗留清理 + LICENSE + 架构图 + 截图 + 许可与限制 + 复盘 + 密钥检查）
+- [x] 克隆验收：干净环境安装与测试复核 + 无本地数据时 6 页面缺失指引守卫（`require_local_data`）
 
 ## 数据来源、许可与已知限制
 
