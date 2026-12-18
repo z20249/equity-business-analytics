@@ -246,10 +246,22 @@ def compute_financial_metrics(financials: pd.DataFrame, *, symbol: str | None = 
         lookup: dict[tuple[str, str], dict[str, Any]] = {
             (str(r["period_type"]), str(r["report_period"])): r for r in rows
         }
-        # 资产负债表余额按报告期查找（annual / quarter / ttm 同一期末余额相同，任一即可）
+        # 资产负债表余额按报告期查找（annual / quarter / ttm 同一期末余额应相同，任一即可）
+        # 同一报告期不同 period_type 行的余额必须一致，不一致说明入库数据有问题 → 报错，不静默取首行
         balances: dict[str, tuple[Any, Any]] = {}
         for r in rows:
-            balances.setdefault(str(r["report_period"]), (r["total_assets"], r["equity_attributable"]))
+            key = str(r["report_period"])
+            entry = (r["total_assets"], r["equity_attributable"])
+            existing = balances.get(key)
+            if existing is None:
+                balances[key] = entry
+                continue
+            for a, b in zip(existing, entry):
+                a_f, b_f = _to_float(a), _to_float(b)
+                if (a_f is None) != (b_f is None) or (a_f is not None and b_f is not None and a_f != b_f):
+                    raise ValueError(
+                        f"同一报告期 {key} 在不同 period_type 行的期末余额不一致（{existing} vs {entry}），需人工核查"
+                    )
 
         for r in rows:
             period = str(r["report_period"])

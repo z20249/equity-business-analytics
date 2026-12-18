@@ -242,7 +242,6 @@ def build_financials(
     np_attr_cum = inc["net_profit_attributable"]
     rd_cum = inc["r_and_d_expense"]
     ocf_cum = cfs["operating_cash_flow"]
-    gross_profit_cum = revenue_cum - cost_cum  # 任一项缺失 -> NaN
 
     def _flows(kind: str) -> dict[str, pd.Series]:
         """按期间类型给出流量指标（annual=累计原值；quarter=单季；ttm=滚动 4 季）。"""

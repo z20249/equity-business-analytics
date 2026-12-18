@@ -78,6 +78,7 @@ CREATE TABLE financials (
 );
 
 -- 交易日历（is_open = 1 为交易日；用于缺失交易日检测与后续年化因子）
+-- 注意：当前管线只写入交易日（全部 is_open = 1），不存休市日；WHERE is_open = 0 永远为空。
 CREATE TABLE trade_calendar (
     cal_date TEXT PRIMARY KEY
              CHECK (cal_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),

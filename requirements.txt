@@ -1,5 +1,5 @@
-# 依赖版本锁定说明
-# 生成方式：pip freeze > requirements.txt
+# 依赖版本锁定说明（手工整理的主依赖清单，非 pip freeze 全量输出；
+# 传递依赖由 pip 安装时自动解析，如需完全复现可用 pip freeze 补全）
 # 环境：Python 3.12.14 / Windows
 
 pandas==3.1.2

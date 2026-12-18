@@ -26,7 +26,7 @@
 | 交易日历 | AkShare `tool_trade_date_hist_sina` | **采用**，用于区分"长假缺口"与"真实缺失" |
 | 行情（备选） | AkShare `stock_zh_a_hist`（东方财富） | 本机出口请求一次后持续被限流断连，暂不作主路径 |
 | yfinance | — | Yahoo 持续 `429`，不用 |
-| 财务数据 | AkShare（待第 2–3 周接入） | 待接入 |
+| 财务数据 | AkShare `stock_financial_report_sina`（新浪财经三大报表） | **采用**（第 3 周），合并报表、累计值、单位元 |
 
 | 排除项 | 原因 |
 |---|---|
@@ -195,7 +195,8 @@ equity-business-analytics/
 │  ├─ financial_metrics/       # 财务指标真实数据报告（入 Git）
 │  ├─ market_metrics/          # 第 4 周市场表现与风险报告（入 Git）
 │  ├─ peer_comparison/         # 第 5 周同行比较与经营分析报告（入 Git）
-│  └─ backtest/                # 第 7 周双均线回测报告（入 Git）
+│  ├─ backtest/                # 第 7 周双均线回测报告（入 Git）
+│  └─ figures/                 # 仪表盘截图（入 Git）
 ├─ data/                       # 不入 Git
 │  ├─ raw/<代码>/              # 行情快照 CSV + meta.json
 │  ├─ raw/financials/<代码>/   # 财报三大报表快照 CSV + meta.json
@@ -204,6 +205,53 @@ equity-business-analytics/
 │  └─ sample/                  # 公开演示数据（确认许可后才放）
 └─ .venv/                      # 不提交
 ```
+
+## 架构总览
+
+```mermaid
+flowchart LR
+    AK["AkShare / 新浪财经<br/>（行情 · 财报 · 指数）"] --> RAW["data/raw/ 快照层<br/>CSV + meta.json + sha256<br/>（不入 Git）"]
+    RAW --> CLN["src/data/cleaning.py<br/>确定性清洗 · 不填补"]
+    RAW --> FCLN["src/data/financials_cleaning.py<br/>累计→单季/TTM · 配平闸门"]
+    CLN --> DB[("database/equity.db<br/>5 表 + v_* 口径视图")]
+    FCLN --> DB
+    DB --> FM["src/analysis/financial_metrics.py<br/>9 个财务指标"]
+    DB --> MM["src/analysis/market_metrics.py<br/>收益 / 波动 / 回撤 / 超额"]
+    IDX["指数快照 000300"] --> MM
+    DB --> BT["src/analysis/backtest.py<br/>双均线回测（T+1 开盘成交）"]
+    FM --> RPT["reports/ 报告与核对产物"]
+    MM --> RPT
+    BT --> RPT
+    FM --> APP["Streamlit 仪表盘<br/>app.py + pages/ 5 页面"]
+    MM --> APP
+    BT --> APP
+```
+
+**分层原则**：`src/analysis/` 只做纯计算（可单测）；`src/ui/` 与 `pages/` 只做编排展示（不写公式）；
+快照层只读、可审计（sha256 + 批次）；`build_database.py --reset` 一条命令从快照重建全部数据库。
+
+## 快速开始（环境已就绪时）
+
+```powershell
+cd equity-business-analytics
+.\.venv\Scripts\python.exe scripts\build_database.py --reset   # 快照 → SQLite（可重复执行）
+.\.venv\Scripts\python.exe -m pytest                            # 全量测试
+.\.venv\Scripts\python.exe -m streamlit run app.py              # 打开仪表盘
+```
+
+## 仪表盘截图
+
+**公司概览**（主数据、最新行情、前复权走势）：
+
+![公司概览](reports/figures/overview.png)
+
+**同行对比**（可比性闸门 + 5 家指标与市场表现，涨红跌绿）：
+
+![同行对比](reports/figures/peer_comparison.png)
+
+**市场表现**（累计收益 vs 沪深300、回撤、滚动波动率）：
+
+![市场表现](reports/figures/market_performance.png)
 
 ## 任务记录
 
@@ -688,6 +736,25 @@ $env:RUN_NETWORK_TESTS = "1"; .\.venv\Scripts\python.exe -m pytest tests\test_in
 2. 结论措辞红线：可以写"在本样本上策略跑输买入持有"，**不能**写"该策略有效/无效"的普适断言。
 3. 参数网格是稳健性披露工具，不是选优清单；新增参数组要说明为何选它（如行业惯例），不是因为它回测好看。
 4. 未含停牌/涨跌停无法成交/容量冲击——写进任何引用本回测的材料里。
+
+### 2026-12-18｜第 8 周：测试、文档和作品集（已完成）
+
+**任务与目标**：清调试代码、补 README（安装运行/架构图/截图）、数据来源与许可与已知限制、密钥与个人信息检查、项目复盘；顺带完成审计遗留的低优先级清理。
+
+**完成步骤**
+
+1. 审计遗留 5 项清理：README「数据源决策」陈旧行（财务数据已接入）、`requirements.txt` 头注释改为准确描述、删除 `financials_cleaning.py` 死代码 `gross_profit_cum`、`schema.sql` 补 `trade_calendar` 仅存交易日注释、`compute_financial_metrics` 同报告期余额加一致性断言（不一致报错，不再静默取首行）。
+2. 调试代码清扫：全库无 TODO/FIXME/pdb/breakpoint 残留（`src/` 仅存 3 处故意的 stderr 警告）。
+3. LICENSE（MIT）+ README：mermaid 架构总览、快速开始、仪表盘三页截图（`reports/figures/`）、数据来源/许可/已知限制、项目复盘。
+4. 密钥与个人信息扫描：受控文件无命中（`.env.example` 仅占位注释）。
+5. 截图：独立 headless Chrome + CDP 实拍三页（公司概览 / 同行对比 / 市场表现），逐张目检（指标卡、涨红跌绿、可比性闸门横幅、基准虚线均正确）。
+6. 最终 `pytest` 全量通过。
+
+**遇到的问题与处理**：① browser-use 附加运行中的 Chrome 触发「允许远程调试」授权框且秒过期 → 改为自启带 `--remote-debugging-port` 的独立 headless Chrome（自己启动的实例无需授权）再 `BU_CDP_URL` 附着；② 页面 slug 不带序号（`/同行对比` 而非 `/3_同行对比`），错误 slug 被 Streamlit 静默回退首页 → 截图前用 `h1` 文本校验导航成功；③ `capture_screenshot(path)` 才落盘，无参调用只返回状态串。
+
+**验收结果**：遗留 5 项清零；调试残留清零；LICENSE/架构图/截图/许可与限制/复盘齐备；密钥扫描干净；`pytest` 全量通过；三页截图与页面实况一致。
+
+**下次注意**：本项目按计划书八周全部完成。后续迭代方向见「项目复盘」节；低优先级清单已清空。
 5. 第 8 周收尾：清调试代码、README 截图、数据许可与已知限制、密钥检查、项目复盘。
 
 ## 实施进度
@@ -700,7 +767,46 @@ $env:RUN_NETWORK_TESTS = "1"; .\.venv\Scripts\python.exe -m pytest tests\test_in
 - [x] 第 5 周：同行比较和经营报告（4 家可比公司 + 研发费用率 + 可比性闸门 + 1,711 字报告，事实/计算/解释/假设分离）
 - [x] 第 6 周：Streamlit 仪表盘（5 页面 + 侧边栏筛选 + 涨红跌绿图表 + AppTest 冒烟，计算逻辑全在 src/）
 - [x] 第 7 周：基础回测（双均线、T+1 开盘成交防未来函数、成本滑点、样本内外、参数与成本敏感性、红线声明）
-- [ ] 第 8 周：测试、文档和作品集
+- [x] 第 8 周：测试、文档和作品集（遗留清理 + LICENSE + 架构图 + 截图 + 许可与限制 + 复盘 + 密钥检查）
+
+## 数据来源、许可与已知限制
+
+**数据来源**（全部经 AkShare 1.17.94 聚合的新浪财经公开接口，快照记录来源/接口/抓取时间/sha256/批次）：
+
+| 数据 | 接口 | 用途 |
+|---|---|---|
+| A 股日线 | `stock_zh_a_daily` | prices 表（none/qfq 双口径） |
+| 三大报表 | `stock_financial_report_sina` | financials 表（合并报表、累计值、元） |
+| 指数日线 | `stock_zh_index_daily` | 沪深300 基准（独立快照，不进库） |
+| 交易日历 | `tool_trade_date_hist_sina` | trade_calendar 表 |
+
+**许可**：本仓库**代码**采用 [MIT License](LICENSE)。**数据**不在许可范围内——AkShare 聚合的公开接口数据仅供本地研究学习，
+快照不入仓库；对外分享或商用前请自行核查新浪财经 / AkShare 的数据使用条款（软件许可证 ≠ 数据可自由转载）。
+
+**已知限制**（详见各报告与 `docs/` 口径文档）：
+
+1. 财务数据**只有合并报表**（新浪无母公司报表）、**无公告日期**——任何事件研究/回测不得把报告期末当信息可得日（前视偏差）。
+2. 基准沪深300 是**价格指数**（不含分红），与个股 qfq 对比略偏向个股。
+3. qfq 前复权按批次重算，**跨批次数字不可比**；引用数字须连同批次号。
+4. 仅覆盖当前仍上市公司（幸存者偏差）；免费接口可能限流或变更字段（前科：东财接口、Yahoo）。
+5. 回测未含停牌 / 涨跌停无法成交 / 资金容量冲击；历史表现不外推为未来收益。
+6. 2019 年财务指标部分为空（缺 2018 基期）属口径规则，`notes` 列可查原因码；空 ≠ 0。
+
+## 项目复盘（第 8 周）
+
+**交付**：可本地运行的 Streamlit 仪表盘（5 页面）＋ 完整 README ＋ 经营分析报告（`reports/peer_comparison/`）＋
+数据字典与指标口径文档 ＋ 230 项测试 ＋ 六份数据/分析报告（validation / sql_checks / financial_metrics / market_metrics / peer_comparison / backtest）。
+
+**做得好的**：① 口径文档与测试先行——每个指标都有公式/单位/来源/限制与手算样例，第 4 周审计能在不动代码的情况下逐项复算；
+② 「只读校验 → 确定性清洗 → 入库」分层 + 快照 sha256/批次，任何数字可回溯；
+③ 红线意识——报告区分事实/计算/解释/假设，回测不选参不宣称有效；
+④ 第 4 周插入的独立审计堵掉了两个"看起来对"的隐患（快照静默缩水、口径混用）。
+
+**踩坑与教训**（详见任务记录）：AkShare 版本锁 1.17.94（curl_cffi 被应用控制策略拦）；季末日期不能 `-DateOffset(months=3)`；
+回测收益必须**乘法**分解；pytest 静默汇总要用 `-o addopts=`；git push 两个坑（先 cd、代理要开着）；对比先对齐时间轴。
+
+**未尽事项与后续方向**：低优先级清理已随第 8 周完成；后续可做——全收益指数基准、公告日期对齐（tushare/巨潮）、
+更多行业标的、杜邦分解、Streamlit 部署上线、第 5 周报告「待验证问题」列表逐项验证。
 
 ## 风险与质量控制
 
