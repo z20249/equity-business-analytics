@@ -152,7 +152,8 @@ equity-business-analytics/
 │  ├─ verify_sql.py            # 第 2 周：11 条 SQL vs pandas 独立实现逐条核对
 │  ├─ report_financial_metrics.py  # 第 3 周：读库算 9 个财务指标 → 真实数据报告
 │  ├─ report_market_metrics.py # 第 4 周：市场表现与风险报告（含 SQL 交叉核对）
-│  └─ report_peer_comparison.py # 第 5 周：可比性闸门 + 同行比较 + 经营分析报告
+│  ├─ report_peer_comparison.py # 第 5 周：可比性闸门 + 同行比较 + 经营分析报告
+│  └─ report_backtest.py      # 第 7 周：双均线回测报告（样本内外 + 参数/成本敏感性）
 ├─ src/
 │  ├─ data/
 │  │  ├─ market_provider.py    # AkShare 新浪日线/交易日历适配，失败重试、不造假数据
@@ -162,7 +163,8 @@ equity-business-analytics/
 │  │  └─ financials_cleaning.py   # 第 3 周：财报清洗（映射、累计→单季差分、TTM、配平闸门）
 │  └─ analysis/
 │     ├─ financial_metrics.py  # 第 3 周：9 个财务指标纯函数 + 表级 compute_financial_metrics
-│     └─ market_metrics.py     # 第 4 周：收益/波动/回撤/超额 纯函数 + 表级 compute_market_metrics
+│     ├─ market_metrics.py     # 第 4 周：收益/波动/回撤/超额 纯函数 + 表级 compute_market_metrics
+│     └─ backtest.py           # 第 7 周：双均线回测（T+1 开盘成交、乘法收益分解、绩效汇总）
 │  └─ ui/                      # 第 6 周：Streamlit 支撑层
 │     ├─ data.py               # 读库装载（st.cache_data，db_path 可注入）
 │     ├─ filters.py            # 侧边栏公司/日期筛选（session_state 跨页）
@@ -181,6 +183,7 @@ equity-business-analytics/
 │  ├─ test_peer_report.py      # 第 5 周：可比性闸门 + 研发费用率
 │  ├─ test_ui_data.py          # 第 6 周：UI 数据装载 + 图表构建
 │  ├─ test_ui_pages.py         # 第 6 周：Streamlit AppTest 页面冒烟（缺本地数据自动跳过）
+│  ├─ test_backtest.py         # 第 7 周：回测手算 + 防未来函数硬断言
 │  └─ test_integration_akshare.py  # 真实网络测试，默认跳过
 ├─ docs/
 │  ├─ data_dictionary.md       # 数据字典（行情 + 清洗 + 表结构 + 财务数据 + 指数快照）
@@ -191,7 +194,8 @@ equity-business-analytics/
 │  ├─ sql_checks/              # SQL vs pandas 核对报告（入 Git）
 │  ├─ financial_metrics/       # 财务指标真实数据报告（入 Git）
 │  ├─ market_metrics/          # 第 4 周市场表现与风险报告（入 Git）
-│  └─ peer_comparison/         # 第 5 周同行比较与经营分析报告（入 Git）
+│  ├─ peer_comparison/         # 第 5 周同行比较与经营分析报告（入 Git）
+│  └─ backtest/                # 第 7 周双均线回测报告（入 Git）
 ├─ data/                       # 不入 Git
 │  ├─ raw/<代码>/              # 行情快照 CSV + meta.json
 │  ├─ raw/financials/<代码>/   # 财报三大报表快照 CSV + meta.json
@@ -636,6 +640,56 @@ $env:RUN_NETWORK_TESTS = "1"; .\.venv\Scripts\python.exe -m pytest tests\test_in
 4. `st.cache_data` TTL 10 分钟：重建库后页面数字刷新最多延迟 10 分钟（或重启 Streamlit）。
 5. 第 7 周做双均线回测时按 5_策略研究 页列出的红线执行（防未来函数、成本滑点、样本外、不宣称有效）。
 
+### 2026-12-18｜第 7 周：基础回测——双均线（已完成）
+
+**任务与目标**：双均线策略历史回测：明确信号与成交时点（防未来函数）、交易成本与滑点、与买入持有比较、样本外测试与参数敏感性；报告累计收益、年化收益、最大回撤、波动率、夏普、换手率、交易次数；不反复调参挑选历史最优后宣称有效。
+
+**完成步骤**
+
+1. grill-me 三分支确认（均采纳推荐）：成交 = 信号 T 日收盘、**T+1 日开盘**（qfq）；参数 = 主参 (5,20) 预先声明 + 网格 (5,20)/(10,30)/(10,60)/(20,60) 全表不选优 + 时间序 60/40 样本内外；成本 = 单边万 3 佣金 + 0.1% 滑点 + 0/1/2 倍敏感性。
+2. `src/analysis/backtest.py`：SMA / 交叉信号 / 成交明细 / **乘法收益分解**（隔夜段×日内段−成本）/ 绩效汇总（复用 `market_metrics.max_drawdown` 与年化因子约定）。
+3. `scripts/report_backtest.py` → `reports/backtest/backtest.md`：规则与成交时点表、主参 vs 买入持有、成交明细、样本内外、参数敏感性全表、成本敏感性、5 家对照、风险与红线。
+4. `pages/5_策略研究.py`：占位页升级为真实结果（主参对比表 + 敏感性表 + 红线警告），沿用侧边栏筛选。
+5. `tests/test_backtest.py`：8 项——SMA 手算、信号时点、收益分解手算、**防未来函数硬断言**（改掉 T+1 之后价格，T 日前收益逐日不变）、满仓零成本望远镜恒等式、成交/绩效手算、一键回测边界。
+
+**关键决策**
+
+| 决策 | 结论 | 理由 |
+|---|---|---|
+| 成交时点 | T 收盘信号 → T+1 开盘成交 | 隔一夜才成交，彻底杜绝"同一根 K 线的信号与价格"式未来函数 |
+| 记账方式 | 乘法分解：隔夜段×日内段−成本 | 加法分解有交叉项、不望远镜；乘法在同仓位零成本时精确等于买入持有（手算可验） |
+| 参数纪律 | 主参预声明 + 网格全表 + 不选优 | 计划书红线"不反复调参挑选历史最优后宣称有效" |
+| 成本 | 万 3 + 0.1% 滑点，0/1/2 倍敏感性 | A 股量级合理；结果显示策略对成本敏感，如实披露 |
+
+**遇到的问题与处理**：① 首版收益分解用加法，"满仓零成本=买入持有"恒等式不成立（差交叉项）→ 改乘法分解；② 手算用例索引用假日期被日期解析拦截 → 换 ISO 日期；③ 首日入场时点差异（策略 open₁ 入场 vs 买入持有 close₀ 基准）不是 bug，测试改为如实断言"首日单列 + 其后望远镜"。
+
+**验收结果**
+
+- 报告 `reports/backtest/backtest.md`：600519 主参 (5,20) 策略累计 **−30.50%** vs 买入持有 **−14.58%**（回撤 −52.44% vs −38.38%，77 次交易）——震荡市被成本磨损，**如实呈现、不美化、不宣称有效**
+- 防未来函数硬断言通过；买入持有对照数字与第 4 周报告一致（−14.58%）；样本内外/网格/成本敏感性全表入报告
+- 测试：`pytest` → **229 passed, 1 skipped**（新增 8 项）
+
+**复现命令**（项目根目录，PowerShell）
+
+```powershell
+# 生成回测报告
+.\.venv\Scripts\python.exe scripts\report_backtest.py
+
+# 仪表盘第 5 页（策略研究）看交互版
+.\.venv\Scripts\python.exe -m streamlit run app.py
+
+# 全量测试
+.\.venv\Scripts\python.exe -m pytest
+```
+
+**下次注意**
+
+1. 任何回测改动先跑 `tests/test_backtest.py` 的防未来函数断言——它是策略可信度的地基。
+2. 结论措辞红线：可以写"在本样本上策略跑输买入持有"，**不能**写"该策略有效/无效"的普适断言。
+3. 参数网格是稳健性披露工具，不是选优清单；新增参数组要说明为何选它（如行业惯例），不是因为它回测好看。
+4. 未含停牌/涨跌停无法成交/容量冲击——写进任何引用本回测的材料里。
+5. 第 8 周收尾：清调试代码、README 截图、数据许可与已知限制、密钥检查、项目复盘。
+
 ## 实施进度
 
 - [x] 第 0 阶段：环境准备（Python / Git / VS Code / 虚拟环境 / 依赖 / 仓库）
@@ -645,7 +699,7 @@ $env:RUN_NETWORK_TESTS = "1"; .\.venv\Scripts\python.exe -m pytest tests\test_in
 - [x] 第 4 周：市场表现与风险（qfq 收益/波动/回撤/滚动 + 沪深300 基准对比 + 口径文档 + 手工核对）
 - [x] 第 5 周：同行比较和经营报告（4 家可比公司 + 研发费用率 + 可比性闸门 + 1,711 字报告，事实/计算/解释/假设分离）
 - [x] 第 6 周：Streamlit 仪表盘（5 页面 + 侧边栏筛选 + 涨红跌绿图表 + AppTest 冒烟，计算逻辑全在 src/）
-- [ ] 第 7 周：基础回测（可选）
+- [x] 第 7 周：基础回测（双均线、T+1 开盘成交防未来函数、成本滑点、样本内外、参数与成本敏感性、红线声明）
 - [ ] 第 8 周：测试、文档和作品集
 
 ## 风险与质量控制
